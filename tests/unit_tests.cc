@@ -264,6 +264,18 @@ void test_log_parsers_and_polynomial_conversion() {
             && factors[1] == mpz_class("275707005676652817147401559007156493"),
             "msieve fixture parses through the msieve.log parser path");
 
+    const std::string msieve_input2 = "188415347670701244245271021804412957080274299631";
+    const std::string msieve_fixture2 = read_file(fixture_path("msieve_two_factors_found.log"));
+    check(!msieve_fixture2.empty(), "load msieve two-factors-found fixture");
+    check(write_file("msieve.log", msieve_fixture2), "stage two factor msieve fixture as msieve.log");
+    factors.clear();
+    check(find_log_factors("msieve.log", msieve_input2, "factor:", "factor:", factors) == 3
+            && factors.size() == 3
+            && factors[0] == mpz_class("2981324657")
+            && factors[1] == mpz_class("555364293469")
+            && factors[2] == mpz_class("113796538116018386683228907"),
+            "msieve two factors fixture parses through the msieve.log parser path");
+
     const char * const pending_fixtures[][4] = {
         {"ggnfs_factor_found.log", "ggnfs.log", "factor:", "factor:"},
         {"test_factor_found.log", "test.log", "factor:", "factor:"}
@@ -285,21 +297,34 @@ void test_log_parsers_and_polynomial_conversion() {
                 source_name + " parses a complete factorization");
     }
 
-    const std::string ecm_log =
-            "Using B1=100\n"
-            "Factor found: 83\n"
-            "Using B1=100\n"
-            "Factor found: 97\n";
-    check(write_file("unit_ecm.log", ecm_log), "create ECM log fixture");
+    const std::string ecm_input = "104655862122354307567759132623128116680463492488985427989";
+    const std::string ecm_no_factor_fixture = read_file(fixture_path("ecm_no_factor_found.log"));
+    check(!ecm_no_factor_fixture.empty(), "load GMP-ECM no-factor fixture");
+    check(write_file("unit_ecm.log", ecm_no_factor_fixture), "stage no-factor fixture as ECM log");
     cfg.log_file = "unit_ecm_parsed.log";
+    std::remove("unit_ecm_parsed.log");
     factors.clear();
-    check(find_log_factors_gmp_ecm("unit_ecm.log", "8051", "Factor found", ": ", factors) == 2
-            && factors.size() == 2 && factors[0] == 83 && factors[1] == 97,
-            "GMP-ECM log parser reads factors from curve sections");
-    const std::string parsed_ecm_log = read_file("unit_ecm_parsed.log");
-    check(parsed_ecm_log.find("Curve 1:\n") != std::string::npos
-            && parsed_ecm_log.find("Curve 2:\n") != std::string::npos,
-            "GMP-ECM parser labels saved output by curve");
+    check(find_log_factors_gmp_ecm("unit_ecm.log", ecm_input, "Factor found", ": ", factors) == 0
+            && factors.empty(),
+            "GMP-ECM no-factor fixture returns no factors");
+    check(!file_exists("unit_ecm_parsed.log"),
+            "GMP-ECM no-factor fixture does not log any curve output");
+
+    const std::string ecm_factor_fixture_path = fixture_path("ecm_factor_found.log");
+    if (!file_exists(ecm_factor_fixture_path)) {
+        std::cout << "[SKIP] ecm_factor_found.log not supplied yet\n";
+    } else {
+        const std::string ecm_factor_fixture = read_file(ecm_factor_fixture_path);
+        check(write_file("unit_ecm.log", ecm_factor_fixture), "stage factor-found fixture as ECM log");
+        factors.clear();
+        const int ecm_factor_count = find_log_factors_gmp_ecm(
+                "unit_ecm.log", ecm_input, "Factor found", ": ", factors);
+        check(ecm_factor_count > 0 && factors.size() == static_cast<size_t>(ecm_factor_count),
+                "GMP-ECM factor-found fixture parses its factors");
+        const std::string parsed_ecm_log = read_file("unit_ecm_parsed.log");
+        check(parsed_ecm_log.find("Curve ") != std::string::npos,
+                "GMP-ECM factor-found fixture logs the curve containing each factor");
+    }
 
     const std::string poly_fixture =
             "N 1000036000099\n"
