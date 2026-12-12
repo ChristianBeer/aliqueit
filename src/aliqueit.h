@@ -21,6 +21,8 @@ void precalc_mersenne_primes();
 //Factorization helpers exposed for deterministic unit tests.
 void merge_factors(vector<pair<mpz_class, int> > & factors);
 int rho(mpz_class & n, vector<mpz_class> & new_factors, unsigned int c, int max_iterations);
+//Runs one ECM curve per call with B1 increasing from 1.
+int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool loop_forever = false);
 void add_factors(mpz_class & n, vector<pair<mpz_class, int> > & factors,
         vector<mpz_class> & new_factors, bool nowarn_invalid = false);
 bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors,

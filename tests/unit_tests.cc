@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -14,6 +15,7 @@ namespace {
 int failures = 0;
 int checks = 0;
 std::string fixture_directory;
+std::string test_executable;
 
 const char * const test_files[] = {
     "aliqueit.ini",
@@ -27,6 +29,9 @@ const char * const test_files[] = {
     "test.log",
     "unit_ecm.log",
     "unit_ecm_parsed.log",
+    "unit_ecm_output.log",
+    "unit_auto_ecm.log",
+    "mock_ecm_calls.txt",
     "unit_poly.fb",
     "unit_poly.poly",
     "unit_bad_poly.fb",
@@ -62,6 +67,16 @@ bool file_exists(const std::string& filename) {
 
 std::string fixture_path(const std::string& filename) {
     return fixture_directory + "/" + filename;
+}
+
+size_t count_occurrences(const std::string& text, const std::string& value) {
+    size_t count = 0;
+    size_t position = 0;
+    while ((position = text.find(value, position)) != std::string::npos) {
+        ++count;
+        position += value.size();
+    }
+    return count;
 }
 
 size_t file_size(const std::string& filename) {
@@ -221,6 +236,56 @@ void test_factor_helpers() {
             "sigma calculates the divisor sum and reconstructed value");
 }
 
+std::string mock_ecm_command(const std::string& factor_b1) {
+    return "\"" + test_executable + "\" --mock-ecm \""
+            + fixture_path("ecm_no_factor_found.log") + "\" "
+            + factor_b1;
+}
+
+void test_ecm_autoinc() {
+    const cfg_t saved_cfg = cfg;
+    cfg.ecm_cmd = mock_ecm_command("0");
+    cfg.ecm_depth = "1 4";
+    cfg.ecm_tempfile = "unit_ecm_output.log";
+    cfg.log_file = "unit_auto_ecm.log";
+    std::remove("mock_ecm_calls.txt");
+    write_file("unit_ecm_output.log", "stale output\n");
+
+    std::vector<mpz_class> factors;
+    const int no_factor_count = run_ecm_autoinc("8051", factors);
+    const std::string expected_all_curves =
+            "-one -c 1 1\n"
+            "-one -c 1 2\n"
+            "-one -c 1 3\n"
+            "-one -c 1 5\n";
+    const std::string all_curve_calls = read_file("mock_ecm_calls.txt");
+    const std::string all_curve_output = read_file("unit_ecm_output.log");
+    check(no_factor_count == 0 && factors.empty(),
+            "auto-increasing ECM completes all configured curves when no factor is found");
+    check(all_curve_calls == expected_all_curves,
+            "auto-increasing ECM calls once per curve with increasing B1 as the final argument");
+    check(count_occurrences(all_curve_output, "GMP-ECM 7.0.7") == 4,
+            "auto-increasing ECM appends each run to the same temporary log");
+
+    std::remove("mock_ecm_calls.txt");
+    cfg.ecm_depth = "1 5";
+    cfg.ecm_cmd = mock_ecm_command("3");
+    factors.clear();
+    const int factor_count = run_ecm_autoinc("8051", factors);
+    const std::string expected_until_factor =
+            "-one -c 1 1\n"
+            "-one -c 1 2\n"
+            "-one -c 1 3\n";
+    check(factor_count == 1 && factors.size() == 1 && factors[0] == 83,
+            "auto-increasing ECM returns the factor found during a run");
+    check(read_file("mock_ecm_calls.txt") == expected_until_factor,
+            "auto-increasing ECM stops after checking the run that finds a factor");
+    check(read_file("unit_ecm_output.log").find("Factor found: 83") != std::string::npos,
+            "auto-increasing ECM retains factor-found output in its temporary log");
+
+    cfg = saved_cfg;
+}
+
 void test_log_parsers_and_polynomial_conversion() {
     const std::string generic_log =
             "Factoring input 12\n"
@@ -352,12 +417,41 @@ void test_log_parsers_and_polynomial_conversion() {
 
 } // namespace
 
+int run_mock_ecm(int argc, char ** argv) {
+    if (argc < 8) return 2;
+
+    std::ofstream calls("mock_ecm_calls.txt", std::ios::app);
+    for (int i = 4; i < argc; ++i) {
+        if (i > 4) calls << ' ';
+        calls << argv[i];
+    }
+    calls << '\n';
+    calls.close();
+
+    const int factor_b1 = std::atoi(argv[3]);
+    const int current_b1 = std::atoi(argv[argc - 1]);
+    if (factor_b1 && factor_b1 == current_b1) {
+        std::cout << "Using B1=" << current_b1 << '\n'
+                  << "Factor found: 83\n";
+        return 0;
+    }
+
+    std::ifstream fixture(argv[2], std::ios::binary);
+    if (!fixture.is_open()) return 2;
+    std::cout << fixture.rdbuf();
+    return 0;
+}
+
 int main(int argc, char ** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--mock-ecm") {
+        return run_mock_ecm(argc, argv);
+    }
     if (argc != 2) {
         std::cerr << "Expected the test fixture directory as the sole argument\n";
         return 2;
     }
     fixture_directory = argv[1];
+    test_executable = argv[0];
     clean_test_files();
     cfg.log_file = "aliqueit.log";
     test_misc_helpers();
@@ -365,6 +459,7 @@ int main(int argc, char ** argv) {
     test_config_defaults();
     test_config_file();
     test_factor_helpers();
+    test_ecm_autoinc();
     test_log_parsers_and_polynomial_conversion();
     clean_test_files();
 

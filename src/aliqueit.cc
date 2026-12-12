@@ -296,7 +296,7 @@ int run_ecm_big(string input_number, vector<mpz_class> & new_factors, int max_ec
 
 //run auto-increasing ecm using #curves decided by <ecm_depth> or infinitely many if <loop_forever> is true
 
-int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool loop_forever = false) {
+int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool loop_forever) {
     delete_file(cfg.ecm_tempfile);
 
     //find #curves to run
@@ -314,16 +314,27 @@ int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool l
         if (!curves) return 0;
     }
 
-    string msg = "c" + tostring(input_digits) + ": running " + tostring(curves) + " auto-increasing ecm curves...";
+    string msg = "c" + tostring(input_digits) + ": running " + (loop_forever ? string("auto-increasing ecm curves...")
+                    : tostring(curves) + " auto-increasing ecm curves...");
     log_msg("\n", false);
     log_msg(msg + "\n");
     cout << msg << "                 \r" << flush;
 
-    system(("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c " + tostring(curves) + " -I 1 1 > " + cfg.ecm_tempfile).c_str());
+    double cur_B1 = 1.0;
+    for (size_t curve = 0; loop_forever || curve < curves; ++curve) {
+        string b1 = tostring(static_cast<unsigned long long>(cur_B1));
+        system(("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c 1 " + b1 + " >> " + cfg.ecm_tempfile).c_str());
 
-    int num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
-    check_for_neat_factors(new_factors, cfg.neat_factor_limit_ecm);
-    return num_facs;
+        int num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
+        if (num_facs) {
+            check_for_neat_factors(new_factors, cfg.neat_factor_limit_ecm);
+            return num_facs;
+        }
+
+        //Emulate the former -I 1 progression: round(B1 + 1 * sqrt(B1)).
+        cur_B1 = round(cur_B1 + 1.0 * sqrt(cur_B1));
+    }
+    return 0;
 }
 
 int run_ecm(string input_number, vector<mpz_class> & new_factors, int max_ecm_level) {
