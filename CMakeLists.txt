@@ -14,18 +14,20 @@ message(STATUS "GMP library is: ${GMP_LIBRARY}")
 link_directories(${GMP_LIBRARY})
 include_directories(${GMP_INCLUDE_DIR})
 
-file(GLOB SOURCES "src/*.cc")
+add_library(aliqueit_core
+    src/aliqueit.cc
+    src/cfg.cc
+    src/misc.cc
+)
+target_include_directories(aliqueit_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(aliqueit_core PUBLIC ${GMP_LIBRARY})
 
-add_executable(aliqueit ${SOURCES})
-target_link_libraries(aliqueit ${GMP_LIBRARY})
+add_executable(aliqueit src/main.cc)
+target_link_libraries(aliqueit aliqueit_core)
 
 if(BUILD_TESTING)
-    add_executable(aliqueit_unit_tests
-        tests/unit_tests.cc
-        src/cfg.cc
-        src/misc.cc
-    )
-    target_include_directories(aliqueit_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    add_executable(aliqueit_unit_tests tests/unit_tests.cc)
+    target_link_libraries(aliqueit_unit_tests aliqueit_core)
     add_test(NAME aliqueit_unit_tests COMMAND aliqueit_unit_tests)
     set_tests_properties(aliqueit_unit_tests PROPERTIES LABELS "unit")
 endif()

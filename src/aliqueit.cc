@@ -19,6 +19,7 @@
 #include "cfg.h"
 #include "misc.h"
 #include "aliqueit.h"
+#include "aliqueit_cli.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4244 4800)
@@ -38,9 +39,6 @@ map<mpz_class, unsigned int> seq_values; //seq_value -> index. cached sequence v
 
 bool skip_ecm = false; //cmdline arg "-e" skips ecm on the current sequence iteration
 bool use_yafu_factor = false; //cmdline arg "-y" uses yafu for everything after initial testing with trial division and rho
-
-bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_class> & new_factors, bool clear_factors = true, int max_cofactor = 0, int max_ecm_level = 0);
-
 
 //checks if <value> restarts a cycle.
 //if it does, the cycle is printed and the program exits. otherwise the value is added for future cycle detection.
@@ -612,7 +610,7 @@ void log_cofactor(mpz_class & n) {
 
 //tests <new_factors> against <n> and if valid adds them to <factors> and removes them from <n>
 
-void add_factors(mpz_class & n, vector<pair<mpz_class, int> > & factors, vector<mpz_class> & new_factors, bool nowarn_invalid = false) {
+void add_factors(mpz_class & n, vector<pair<mpz_class, int> > & factors, vector<mpz_class> & new_factors, bool nowarn_invalid) {
     vector<mpz_class> empty_dummy;
     for (size_t j = 0; j < new_factors.size(); ++j) {
         if (!mpz_divisible_p(n.get_mpz_t(), new_factors[j].get_mpz_t())) {
@@ -1018,7 +1016,7 @@ bool submit_elf(mpz_class & seq, int from_iteration) {
     return true;
 }
 
-int main(int argc, char ** argv) {
+int aliqueit_main(int argc, char ** argv) {
     if (argc < 2) {
         print_help();
         return 1;
