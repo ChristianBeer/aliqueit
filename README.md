@@ -23,15 +23,40 @@ This is the way automated builds are working right now but if you install [cmake
 * Open the `build/aliqueit.sln` solution file and build the main project.
 
 ## Running tests
-CTest is enabled by default when configuring with CMake. From the repository root, configure the build, build the unit-test target, and run the tests with:
+CTest is enabled by default when configuring with CMake. From the repository root, configure the build, build the targets, and run the tests with:
 
 ```sh
 cmake -S . -B testbuild
-cmake --build testbuild --target aliqueit_unit_tests
+cmake --build testbuild
 ctest --test-dir testbuild --output-on-failure
 ```
 
 The current unit tests cover utility functions and configuration defaults. They do not require external factoring programs.
+
+The optional POSIX interruption test uses Python 3.6 or newer and a mock
+factoring program; it does not require the real factoring tools:
+
+```sh
+cmake -S . -B testbuild -DALIQUEIT_INTERRUPT_TESTS=ON
+cmake --build testbuild --target aliqueit
+ctest --test-dir testbuild -L interrupt --output-on-failure
+```
+
+The Linux GitHub Actions workflow also offers this test when started manually
+with the `interrupt_test` option. It does not simulate terminal Ctrl+C.
+
+## Interrupting a run
+On POSIX systems, Ctrl+C interrupts the active external command's process group.
+Aliqueit allows two seconds for graceful shutdown, then sends SIGTERM and,
+after another second, SIGKILL before exiting with status 130. Forced
+termination can prevent a factoring program from saving its checkpoint.
+Processes that leave the group (for example by starting a new session) cannot
+be controlled this way. Processes that outlive a normally completed command
+are no longer supervised. Commands run in a separate process group, so a
+command that reads directly from the controlling terminal may be suspended.
+An interruption during a result-file write may leave
+a complete or partial final line; normal ELF resume handling still applies.
+Windows retains the existing command-launch behavior.
 
 ## External factoring programs
 

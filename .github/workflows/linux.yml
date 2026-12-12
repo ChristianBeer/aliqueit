@@ -5,6 +5,12 @@ on:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  workflow_dispatch:
+    inputs:
+      interrupt_test:
+        description: Run the POSIX interruption test
+        type: boolean
+        default: false
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
@@ -30,11 +36,18 @@ jobs:
     - name: Configure CMake
       # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
       # See https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html?highlight=cmake_build_type
-      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
+      run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DALIQUEIT_INTERRUPT_TESTS=${{ inputs.interrupt_test && 'ON' || 'OFF' }}
 
     - name: Build
       # Build your program with the given configuration
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
+
+    - name: Run tests
+      run: ctest --test-dir ${{github.workspace}}/build -C ${{env.BUILD_TYPE}} -LE interrupt --output-on-failure
+
+    - name: Run interruption test
+      if: ${{ inputs.interrupt_test }}
+      run: ctest --test-dir ${{github.workspace}}/build -C ${{env.BUILD_TYPE}} -L interrupt --output-on-failure
    
     - name: upload artifact
       uses: actions/upload-artifact@v2.2.0

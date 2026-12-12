@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.1)
 project(aliqueit)
 
 include(CTest)
+option(ALIQUEIT_INTERRUPT_TESTS "Enable POSIX interruption tests" OFF)
+
+if(ALIQUEIT_INTERRUPT_TESTS AND (NOT BUILD_TESTING OR NOT UNIX))
+    message(FATAL_ERROR "Interruption tests require BUILD_TESTING and a POSIX platform")
+endif()
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${PROJECT_SOURCE_DIR}/modules")
 set(CMAKE_PREFIX_PATH ${PROJECT_SOURCE_DIR}/3rdParty)
@@ -37,4 +42,21 @@ if(BUILD_TESTING)
         LABELS "unit"
         WORKING_DIRECTORY "${ALIQUEIT_TEST_WORK_DIR}"
     )
+    if(ALIQUEIT_INTERRUPT_TESTS)
+        if(CMAKE_VERSION VERSION_LESS 3.12)
+            find_package(PythonInterp 3.6 REQUIRED)
+            set(ALIQUEIT_PYTHON_EXECUTABLE "${PYTHON_EXECUTABLE}")
+        else()
+            find_package(Python3 3.6 COMPONENTS Interpreter REQUIRED)
+            set(ALIQUEIT_PYTHON_EXECUTABLE "${Python3_EXECUTABLE}")
+        endif()
+        add_test(NAME aliqueit_interrupt_test
+            COMMAND "${ALIQUEIT_PYTHON_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/interrupt_test.py"
+                "$<TARGET_FILE:aliqueit>"
+        )
+        set_tests_properties(aliqueit_interrupt_test PROPERTIES
+            LABELS "interrupt"
+            TIMEOUT 45
+        )
+    endif()
 endif()

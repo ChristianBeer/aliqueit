@@ -13,9 +13,19 @@
 #include <sstream>
 #include <iostream>
 #include <algorithm>
+#include <cstring>
 #include <stdlib.h>
 #include <ctype.h>
 #include <math.h>
+#ifndef _WIN32
+#include <cerrno>
+#include <cstdio>
+#include <csignal>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 #include "cfg.h"
 #include "misc.h"
 #include "aliqueit.h"
@@ -28,6 +38,192 @@
 
 using namespace std;
 
+#ifndef _WIN32
+// Coordinates safe interruption and shutdown of external commands.
+namespace {
+
+volatile sig_atomic_t interrupt_requested = 0;
+
+void handle_interrupt(int) {
+    interrupt_requested = 1;
+}
+
+void process_error(const char *operation) {
+    int error = errno;
+    cerr << "ERROR: " << operation << ": " << strerror(error) << endl;
+    exit(1);
+}
+
+// Exit at safe points, outside the signal handler.
+void check_interrupt() {
+    if (interrupt_requested) {
+        cerr << "\nInterrupted; stopping." << endl;
+        exit(130);
+    }
+}
+
+int pending_interrupt() {
+    if (interrupt_requested) return 1;
+    sigset_t pending;
+    if (sigpending(&pending) == -1) return -1;
+    return sigismember(&pending, SIGINT);
+}
+
+void install_interrupt_handler() {
+    struct sigaction action = {};
+    action.sa_handler = handle_interrupt;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, NULL) == -1) process_error("install SIGINT handler");
+    action.sa_handler = SIG_DFL;
+    if (sigaction(SIGCHLD, &action, NULL) == -1) process_error("restore SIGCHLD disposition");
+    sigset_t unblocked;
+    sigemptyset(&unblocked);
+    sigaddset(&unblocked, SIGINT);
+    if (sigprocmask(SIG_UNBLOCK, &unblocked, NULL) == -1) process_error("unblock SIGINT");
+}
+
+bool signal_group(pid_t group, int signal_number) {
+    if (kill(-group, signal_number) == -1 && errno != ESRCH) {
+        int error = errno;
+        cerr << "ERROR: cannot signal process group " << group << ": "
+             << strerror(error) << endl;
+        return false;
+    }
+    return true;
+}
+
+void wait_for_grace_period(long seconds) {
+    struct timespec remaining = {seconds, 0};
+    while (nanosleep(&remaining, &remaining) == -1) {
+        if (errno != EINTR) {
+            cerr << "ERROR: cannot wait for process shutdown: " << strerror(errno) << endl;
+            return;
+        }
+    }
+}
+
+void stop_group(pid_t child) {
+    // Keep the shell unreaped during escalation so its process-group ID cannot be reused.
+    signal_group(child, SIGINT);
+    wait_for_grace_period(2);
+    signal_group(child, SIGTERM);
+    wait_for_grace_period(1);
+    bool killed = signal_group(child, SIGKILL);
+    for (int attempts = 0; attempts < 100; ++attempts) {
+        pid_t result = waitpid(child, NULL, WNOHANG);
+        if (result == child || (result == -1 && errno == ECHILD)) return;
+        if (result == -1 && errno != EINTR) {
+            cerr << "ERROR: cannot reap interrupted command: " << strerror(errno) << endl;
+            return;
+        }
+        if (!killed) break;
+        struct timespec pause = {0, 10000000};
+        if (nanosleep(&pause, NULL) == -1 && errno != EINTR) {
+            cerr << "ERROR: cannot wait for interrupted command: " << strerror(errno) << endl;
+            break;
+        }
+    }
+    cerr << "ERROR: interrupted command did not exit after SIGKILL" << endl;
+}
+
+void command_error(pid_t child, const char *operation) {
+    int error = errno;
+    stop_group(child);
+    errno = error;
+    process_error(operation);
+}
+
+int run_command(const string &command) {
+    check_interrupt();
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGINT);
+    if (sigprocmask(SIG_BLOCK, &blocked, &previous) == -1) process_error("block SIGINT");
+    int pending = pending_interrupt();
+    if (pending == -1) process_error("check pending SIGINT");
+    if (pending) {
+        interrupt_requested = 1;
+        check_interrupt();
+    }
+
+    pid_t child = fork();
+    if (child == -1) process_error("fork external command");
+    if (child == 0) {
+        if (setpgid(0, 0) == -1) {
+            const char message[] = "ERROR: cannot create child process group\n";
+            write(STDERR_FILENO, message, sizeof(message) - 1);
+            _exit(127);
+        }
+        struct sigaction action = {};
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        if (sigaction(SIGINT, &action, NULL) == -1 ||
+                sigprocmask(SIG_SETMASK, &previous, NULL) == -1) {
+            const char message[] = "ERROR: cannot restore child signal state\n";
+            write(STDERR_FILENO, message, sizeof(message) - 1);
+            _exit(127);
+        }
+        execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char *>(NULL));
+        const char message[] = "ERROR: cannot execute /bin/sh\n";
+        write(STDERR_FILENO, message, sizeof(message) - 1);
+        _exit(127);
+    }
+    if (setpgid(child, child) == -1) {
+        int error = errno;
+        if (getpgid(child) != child) {
+            kill(child, SIGKILL);
+            while (waitpid(child, NULL, 0) == -1 && errno == EINTR) {}
+            errno = error;
+            process_error("create child process group");
+        }
+    }
+    if (sigprocmask(SIG_SETMASK, &previous, NULL) == -1)
+        command_error(child, "restore signal mask");
+
+    for (;;) {
+        if (interrupt_requested) {
+            stop_group(child);
+            check_interrupt();
+        }
+
+        siginfo_t info = {};
+        if (waitid(P_PID, child, &info, WEXITED | WNOHANG | WNOWAIT) == -1) {
+            if (errno == EINTR) continue;
+            if (errno == ECHILD) process_error("wait for external command");
+            command_error(child, "wait for external command");
+        }
+        if (info.si_pid == child) {
+            if (sigprocmask(SIG_BLOCK, &blocked, &previous) == -1)
+                command_error(child, "block SIGINT while reaping command");
+            pending = pending_interrupt();
+            if (pending == -1) command_error(child, "check pending SIGINT");
+            if (pending) {
+                interrupt_requested = 1;
+                stop_group(child);
+                check_interrupt();
+            }
+            int status;
+            while (waitpid(child, &status, 0) == -1) {
+                if (errno != EINTR) process_error("reap external command");
+            }
+            if (sigprocmask(SIG_SETMASK, &previous, NULL) == -1) process_error("restore signal mask");
+            check_interrupt();
+            return status;
+        }
+        struct timespec pause = {0, 10000000};
+        if (nanosleep(&pause, NULL) == -1 && errno != EINTR)
+            command_error(child, "wait for external command");
+    }
+}
+
+} // namespace
+#else
+namespace {
+void check_interrupt() {}
+void install_interrupt_handler() {}
+int run_command(const string &command) { return system(command.c_str()); }
+}
+#endif
 
 const string version = "v1.13";
 
@@ -44,6 +240,7 @@ bool use_yafu_factor = false; //cmdline arg "-y" uses yafu for everything after 
 //if it does, the cycle is printed and the program exits. otherwise the value is added for future cycle detection.
 
 void add_and_check_cycle(unsigned int index, mpz_class & value) {
+    check_interrupt();
     if (seq_values.count(value)) {
         log_and_print("Cycle detected: index " + tostring(seq_values[value]) + " to " + tostring(index - 1) + ".\n");
         exit(0);
@@ -54,6 +251,7 @@ void add_and_check_cycle(unsigned int index, mpz_class & value) {
 //checks if <value> < <seq>, i.e. the sequence merges with an earlier sequence number.
 
 void check_merge(mpz_class & seq, mpz_class & value, int index) {
+    check_interrupt();
     if (cfg.detect_merge && value < seq) {
         log_and_print("Sequence merges with earlier sequence " + value.get_str() + " at index " + tostring(index) + ".\n");
         exit(0);
@@ -64,6 +262,7 @@ void precalc_trial_primes() {
     cout << "Precalcing primes for trial factoring..." << endl;
     mpz_class p(2);
     while (p < cfg.trial_cutoff) {
+        check_interrupt();
         trial_primes.push_back(p.get_ui());
         mpz_nextprime(p.get_mpz_t(), p.get_mpz_t());
     }
@@ -248,8 +447,8 @@ int run_ecm_big(string input_number, vector<mpz_class> & new_factors, int max_ec
         log_msg("\n", false);
         log_msg(msg + "\n");
         cout << msg << "              \r" << flush;
-        system(("echo " + input_number + " | " + cfg.ecm_cmd + " -pm1 "
-                + tostring(pb1) + " > " + cfg.ecm_tempfile).c_str());
+        run_command("echo " + input_number + " | " + cfg.ecm_cmd + " -pm1 "
+                + tostring(pb1) + " > " + cfg.ecm_tempfile);
         int num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
         if (num_facs) {
             check_for_neat_factors(new_factors, cfg.neat_factor_limit_pm1);
@@ -262,8 +461,8 @@ int run_ecm_big(string input_number, vector<mpz_class> & new_factors, int max_ec
         log_msg("\n", false);
         log_msg(msg + "\n");
         cout << msg << "              \r" << flush;
-        system(("echo " + input_number + " | " + cfg.ecm_cmd + " -one -pp1 -c 3 "
-                + tostring(pb1) + " > " + cfg.ecm_tempfile).c_str());
+        run_command("echo " + input_number + " | " + cfg.ecm_cmd + " -one -pp1 -c 3 "
+                + tostring(pb1) + " > " + cfg.ecm_tempfile);
         num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
         if (num_facs) {
             check_for_neat_factors(new_factors, cfg.neat_factor_limit_pp1);
@@ -277,11 +476,11 @@ int run_ecm_big(string input_number, vector<mpz_class> & new_factors, int max_ec
         log_msg(msg + "\n");
         cout << msg << "              \r" << flush;
         if (cfg.use_ecmpy) { //use ecm.py for multithreading
-            system(("echo " + input_number + " | " + cfg.ecmpy_cmd + " -one -c " + tostring(curves)
-                    + " -out " + cfg.ecm_tempfile + " " + tostring(b1)).c_str());
+            run_command("echo " + input_number + " | " + cfg.ecmpy_cmd + " -one -c " + tostring(curves)
+                    + " -out " + cfg.ecm_tempfile + " " + tostring(b1));
         } else { //use regular ecm
-            system(("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c " + tostring(curves)
-                    + " " + tostring(b1) + " > " + cfg.ecm_tempfile).c_str());
+            run_command("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c " + tostring(curves)
+                    + " " + tostring(b1) + " > " + cfg.ecm_tempfile);
         }
         num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
         if (num_facs) {
@@ -323,7 +522,7 @@ int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool l
     double cur_B1 = 1.0;
     for (size_t curve = 0; loop_forever || curve < curves; ++curve) {
         string b1 = tostring(static_cast<unsigned long long>(cur_B1));
-        system(("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c 1 " + b1 + " >> " + cfg.ecm_tempfile).c_str());
+        run_command("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c 1 " + b1 + " >> " + cfg.ecm_tempfile);
 
         int num_facs = find_log_factors_gmp_ecm(cfg.ecm_tempfile, input_number, "Factor found", ": ", new_factors);
         if (num_facs) {
@@ -357,6 +556,7 @@ int rho(mpz_class & n, vector<mpz_class> & new_factors, unsigned int c, int max_
     mpz_ptr pn = n.get_mpz_t();
     unsigned int pow = 1, lam = 1;
     for (int j = 1; j <= max_iterations; ++j) {
+        if (j % 100 == 0) check_interrupt();
         //Floyd's cycle finder
         //mpz_powm_ui( x, x, 2, pn );
         //mpz_add_ui( x, x, c );
@@ -437,7 +637,7 @@ int run_yafu(string input_number, vector<mpz_class> & new_factors) {
     log_msg("\n", false);
     log_msg("c" + tostring(input_number.size()) + ": running qs (yafu)...\n");
 
-    system((cfg.yafu_cmd + " \"siqs(" + input_number + ")\"" + hide_output).c_str());
+    run_command(cfg.yafu_cmd + " \"siqs(" + input_number + ")\"" + hide_output);
 
     int num_found = find_log_factors("factor.log", input_number, " prp", " = ", new_factors);
     if (!num_found) {
@@ -463,7 +663,7 @@ int run_factor(string input_number, vector<mpz_class> & new_factors, bool no_ecm
     string pretest_arg = pretest_only ? " -pretest " : "";
     string noecm_arg = no_ecm ? " -noecm " : "";
 
-    system((cfg.yafu_cmd + " \"factor(" + input_number + ")\"" + pretest_arg + noecm_arg + hide_output).c_str());
+    run_command(cfg.yafu_cmd + " \"factor(" + input_number + ")\"" + pretest_arg + noecm_arg + hide_output);
 
     int num_found = find_log_factors("factor.log", input_number, " prp", " = ", new_factors);
     if (!num_found && !pretest_only) {
@@ -487,7 +687,7 @@ int run_msieve(string input_number, vector<mpz_class> & new_factors) {
     log_msg("\n", false);
     log_msg("c" + tostring(input_number.size()) + ": running qs (msieve)...\n");
 
-    system((cfg.msieve_cmd + " " + input_number + hide_output).c_str());
+    run_command(cfg.msieve_cmd + " " + input_number + hide_output);
     int num_found = find_log_factors("msieve.log", input_number, "factor:", "factor:", new_factors);
     if (!num_found) {
         cout << "WARNING: couldn't find factor in msieve.log" << endl;
@@ -569,7 +769,7 @@ bool convert_poly(string infile, string poly_name) {
 //runs msieve to find a gnfs poly
 
 void run_msieve_polyfind(string input_number, string poly_name) {
-    system((cfg.msieve_cmd + " -v -np " + input_number).c_str());
+    run_command(cfg.msieve_cmd + " -v -np " + input_number);
     convert_poly("msieve.fb", poly_name);
 }
 
@@ -580,7 +780,7 @@ int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
     log_msg("c" + tostring(input_number.size()) + ": running gnfs (ggnfs)...\n");
 
     string dir = "ggnfs_" + input_number;
-    system((cfg.makedir_cmd + " " + dir).c_str());
+    run_command(cfg.makedir_cmd + " " + dir);
     cd(dir);
     ofstream fo("test.n");
     fo << "n: " << input_number << endl;
@@ -590,7 +790,7 @@ int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
         run_msieve_polyfind(input_number, "test");
     }
 
-    system((cfg.ggnfs_cmd + " " + dir + "/test").c_str());
+    run_command(cfg.ggnfs_cmd + " " + dir + "/test");
     int num_found = find_log_factors("ggnfs.log", input_number, "factor:", "factor:", new_factors); //factMsieve.pl syntax
     if (!num_found) {
         num_found = find_log_factors("test.log", input_number, "factor:", "factor:", new_factors); //factmsieve.py syntax
@@ -599,7 +799,7 @@ int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
         num_found = find_log_factors("ggnfs.log", input_number, "-> p: ", "-> p: ", new_factors); //factLat.pl syntax
     }
     if (num_found) {
-        system(cfg.ggnfs_clean_cmd.c_str()); //remove work files
+        run_command(cfg.ggnfs_clean_cmd); //remove work files
     }
     cd("..");
     return num_found;
@@ -678,6 +878,7 @@ bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_cla
 
     bool trial_success = false;
     for (size_t j = 0; j < trial_primes.size(); ++j) {
+        if (j % 100 == 0) check_interrupt();
         while (mpz_divisible_ui_p(n.get_mpz_t(), trial_primes[j])) {
             mpz_class tp(trial_primes[j]);
             found_factor(tp, factors);
@@ -698,6 +899,7 @@ bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_cla
 
     if (use_yafu_factor) {
         while (n != 1 && !mpz_probab_prime_p(n.get_mpz_t(), 25)) {
+            check_interrupt();
             new_factors.clear();
             string input = n.get_str();
             if (run_rho(n, new_factors)) {
@@ -721,6 +923,7 @@ bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_cla
     } else {
 
         while (n != 1 && !mpz_probab_prime_p(n.get_mpz_t(), 25)) {
+            check_interrupt();
             new_factors.clear();
             string input = n.get_str();
             if (run_rho(n, new_factors)) {
@@ -816,6 +1019,7 @@ void parse_elf(mpz_class & seq, int & index, mpz_class & n, mpz_class & last_n, 
     bool first_line = true;
     vector<pair<mpz_class, int> > factors;
     while (getline(f, line)) {
+        check_interrupt();
         stringstream ss(line);
         char c;
         ss >> index >> c >> str_n >> c;
@@ -885,6 +1089,7 @@ void parse_elf(mpz_class & seq, int & index, mpz_class & n, mpz_class & last_n, 
                         external_factors.push_back(factors[j].first);
                     }
                 }
+                check_interrupt();
                 fchsize(get_elf_name(seq), (long) line_start_offset);
                 return;
             } else {
@@ -1011,7 +1216,7 @@ bool submit_elf(mpz_class & seq, int from_iteration) {
     fo << post_data;
     fo.close();
     cout << "Sending " << sent_lines << " lines..." << endl;
-    system(("wget --cache=off --output-document=" + tmp_file + " --post-file=" + post_file + " http://factordb.com/report.php").c_str());
+    run_command("wget --cache=off --output-document=" + tmp_file + " --post-file=" + post_file + " http://factordb.com/report.php");
     delete_file(post_file);
 
     f.clear();
@@ -1028,6 +1233,7 @@ bool submit_elf(mpz_class & seq, int from_iteration) {
 }
 
 int aliqueit_main(int argc, char ** argv) {
+    install_interrupt_handler();
     if (argc < 2) {
         print_help();
         return 1;
@@ -1159,6 +1365,7 @@ int aliqueit_main(int argc, char ** argv) {
           return 1;
         }
         parse_elf(seq, index, n, last_n, external_factors, true); //verify elf file
+        check_interrupt();
         return 0; //return OK. Any error will have triggered an exit( 1 ) already
     }
     if (!index && n == 0) {
@@ -1182,6 +1389,7 @@ int aliqueit_main(int argc, char ** argv) {
     find_previous_factors(n, external_factors); //see if we can find any previously found factors
 
     for (; n != 1; ++index) {
+        check_interrupt();
         bool max_digits_reached = false;
         bool require_both_digits_and_cofactor = both_digits_and_cofactor && max_digits > 0 && max_cofactor > 0;
         int curr_max_cofactor = 0;
@@ -1304,6 +1512,7 @@ int aliqueit_main(int argc, char ** argv) {
             if (require_both_digits_and_cofactor || (!found_driver && exit_only_with_driver)) {
                 max_digits_reached = true;
             } else {
+                check_interrupt();
                 log_msg("*** Max digits " + tostring(max_digits) + " reached for " + seq.get_str() + ":" + tostring(index) +
                         " = " + n.get_str() + " (" + tostring(n.get_str().size()) + " digits)\n");
                 cout << endl << "Max digits reached" << endl;
@@ -1322,6 +1531,7 @@ int aliqueit_main(int argc, char ** argv) {
         // factor the current index and save the return value
         bool res_factor = factor(n, factors, external_factors, true, curr_max_cofactor, max_ecm_level);
 
+        check_interrupt();
         merge_factors(factors);
 
         // save the current index to file even if it is incomplete
@@ -1332,12 +1542,15 @@ int aliqueit_main(int argc, char ** argv) {
             msg2 += factors[j].first.get_str() + (factors[j].second > 1 ? ("^" + tostring(factors[j].second)) : "");
         }
         string msg3 = " : " + driver;
+        check_interrupt();
         save_result(seq, msg1 + msg2 + "\n");
+        check_interrupt();
         msg1.replace(msg1.find('\t'),1,6-floor(log10((index == 0 ? 1 : index)) + 1),' ');
         cout << msg1 << (factors.size() == 1 && factors[0].second == 1 ? "prp" : "c") << n.get_str().size() << " = " << msg2 << msg3 << endl;
 
         // look at the return value from factor again we may have to exit
         if (!res_factor) {
+            check_interrupt();
             if (require_both_digits_and_cofactor) {
                 log_msg("*** Max cofactor size " + tostring(max_cofactor) + " and max digits " + tostring(max_digits) +
                         " reached for sequence " + seq.get_str() + ":" + tostring(index) + " = " + n.get_str()
@@ -1368,10 +1581,12 @@ int aliqueit_main(int argc, char ** argv) {
         skip_ecm = false; //reset flag to do ecm again
 
         if (quit_after_first) {
+            check_interrupt();
             exit(0);
         }
     }
 
+    check_interrupt();
     log_and_print("Woah! Sequence actually ended. It's probably just a bug in the code. ;)\n");
 
     return 0;
