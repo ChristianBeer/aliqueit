@@ -22,6 +22,17 @@ This is the way automated builds are working right now but if you install [cmake
 * Generate the solution and project files using cmake like this: `cd build; cmake .. -G "Visual Studio 14 2015 Win64"`. Other versions should work too.
 * Open the `build/aliqueit.sln` solution file and build the main project.
 
+## Running tests
+CTest is enabled by default when configuring with CMake. From the repository root, configure the build, build the unit-test target, and run the tests with:
+
+```sh
+cmake -S . -B testbuild
+cmake --build testbuild --target aliqueit_unit_tests
+ctest --test-dir testbuild --output-on-failure
+```
+
+The current unit tests cover utility functions and configuration defaults. They do not require external factoring programs.
+
 ## External factoring programs
 
 * [Most everything, incl. x64 versions](http://gilchrist.ca/jeff/factoring/)

@@ -105,6 +105,10 @@ ipch/
 # but keep track of directories ending in .cache
 !*.[Cc]ache/
 
+# 3rdParty libraries
+3rdParty/include/*.h
+3rdParty/lib/*.so.*
+
 # Others
 ClientBin/
 [Ss]tyle[Cc]op.*
