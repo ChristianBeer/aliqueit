@@ -1,0 +1,39 @@
+Sat Dec 12 17:17:47 2026  
+Sat Dec 12 17:17:47 2026  
+Sat Dec 12 17:17:47 2026  Msieve v. 1.53 (SVN unknown)
+Sat Dec 12 17:17:47 2026  random seeds: 5d5e26d7 c7819383
+Sat Dec 12 17:17:47 2026  factoring 811505191102445039375290833964366350318476944736797 (51 digits)
+Sat Dec 12 17:17:47 2026  searching for 15-digit factors
+Sat Dec 12 17:17:48 2026  commencing quadratic sieve (51-digit input)
+Sat Dec 12 17:17:48 2026  using multiplier of 37
+Sat Dec 12 17:17:48 2026  using generic 32kb sieve core
+Sat Dec 12 17:17:48 2026  sieve interval: 4 blocks of size 32768
+Sat Dec 12 17:17:48 2026  processing polynomials in batches of 51
+Sat Dec 12 17:17:48 2026  using a sieve bound of 29023 (1634 primes)
+Sat Dec 12 17:17:48 2026  using large prime bound of 1160920 (20 bits)
+Sat Dec 12 17:17:48 2026  using trial factoring cutoff of 20 bits
+Sat Dec 12 17:17:48 2026  polynomial 'A' values have 6 factors
+Sat Dec 12 17:17:48 2026  2240 relations (1075 full + 1165 combined from 7720 partial), need 1730
+Sat Dec 12 17:17:48 2026  begin with 8795 relations
+Sat Dec 12 17:17:48 2026  reduce to 3202 relations in 2 passes
+Sat Dec 12 17:17:48 2026  attempting to read 3202 relations
+Sat Dec 12 17:17:48 2026  recovered 3202 relations
+Sat Dec 12 17:17:48 2026  recovered 1830 polynomials
+Sat Dec 12 17:17:48 2026  attempting to build 2240 cycles
+Sat Dec 12 17:17:48 2026  found 2240 cycles in 1 passes
+Sat Dec 12 17:17:48 2026  distribution of cycle lengths:
+Sat Dec 12 17:17:48 2026     length 1 : 1075
+Sat Dec 12 17:17:48 2026     length 2 : 1165
+Sat Dec 12 17:17:48 2026  largest cycle: 2 relations
+Sat Dec 12 17:17:48 2026  matrix is 1634 x 2240 (0.3 MB) with weight 51044 (22.79/col)
+Sat Dec 12 17:17:48 2026  sparse part has weight 51044 (22.79/col)
+Sat Dec 12 17:17:48 2026  filtering completed in 4 passes
+Sat Dec 12 17:17:48 2026  matrix is 1520 x 1584 (0.2 MB) with weight 32303 (20.39/col)
+Sat Dec 12 17:17:48 2026  sparse part has weight 32303 (20.39/col)
+Sat Dec 12 17:17:48 2026  commencing Lanczos iteration
+Sat Dec 12 17:17:48 2026  memory use: 0.2 MB
+Sat Dec 12 17:17:48 2026  lanczos halted after 26 iterations (dim = 1516)
+Sat Dec 12 17:17:48 2026  recovered 62 nontrivial dependencies
+Sat Dec 12 17:17:48 2026  p16 factor: 2943360793864529
+Sat Dec 12 17:17:48 2026  p36 factor: 275707005676652817147401559007156493
+Sat Dec 12 17:17:48 2026  elapsed time 00:00:01

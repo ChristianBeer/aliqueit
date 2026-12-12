@@ -28,6 +28,13 @@ target_link_libraries(aliqueit aliqueit_core)
 if(BUILD_TESTING)
     add_executable(aliqueit_unit_tests tests/unit_tests.cc)
     target_link_libraries(aliqueit_unit_tests aliqueit_core)
-    add_test(NAME aliqueit_unit_tests COMMAND aliqueit_unit_tests)
-    set_tests_properties(aliqueit_unit_tests PROPERTIES LABELS "unit")
+    set(ALIQUEIT_TEST_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/unit_test_work")
+    file(MAKE_DIRECTORY "${ALIQUEIT_TEST_WORK_DIR}")
+    add_test(NAME aliqueit_unit_tests
+        COMMAND aliqueit_unit_tests "${PROJECT_SOURCE_DIR}/tests/fixtures"
+    )
+    set_tests_properties(aliqueit_unit_tests PROPERTIES
+        LABELS "unit"
+        WORKING_DIRECTORY "${ALIQUEIT_TEST_WORK_DIR}"
+    )
 endif()

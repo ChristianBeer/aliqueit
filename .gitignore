@@ -79,6 +79,7 @@ artifacts/
 *.tmp
 *.tmp_proj
 *.log
+!tests/fixtures/*.log
 *.vspscc
 *.vssscc
 .builds

@@ -1,6 +1,11 @@
+#include <cstdio>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
+#include <vector>
 
+#include "aliqueit.h"
 #include "cfg.h"
 #include "misc.h"
 
@@ -8,6 +13,26 @@ namespace {
 
 int failures = 0;
 int checks = 0;
+std::string fixture_directory;
+
+const char * const test_files[] = {
+    "aliqueit.ini",
+    "unit_source.txt",
+    "unit_append.txt",
+    "unit_resize.txt",
+    "unit_log.txt",
+    "factor.log",
+    "msieve.log",
+    "ggnfs.log",
+    "test.log",
+    "unit_ecm.log",
+    "unit_ecm_parsed.log",
+    "unit_poly.fb",
+    "unit_poly.poly",
+    "unit_bad_poly.fb",
+    "unit_bad_poly.poly",
+    "aliqueit.log"
+};
 
 void check(bool condition, const std::string& description) {
     ++checks;
@@ -16,6 +41,55 @@ void check(bool condition, const std::string& description) {
     } else {
         ++failures;
         std::cerr << "[FAIL] " << description << '\n';
+    }
+}
+
+bool write_file(const std::string& filename, const std::string& contents) {
+    std::ofstream file(filename.c_str(), std::ios::binary);
+    file << contents;
+    return file.good();
+}
+
+std::string read_file(const std::string& filename) {
+    std::ifstream file(filename.c_str(), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+bool file_exists(const std::string& filename) {
+    std::ifstream file(filename.c_str(), std::ios::binary);
+    return file.good();
+}
+
+std::string fixture_path(const std::string& filename) {
+    return fixture_directory + "/" + filename;
+}
+
+size_t file_size(const std::string& filename) {
+    std::ifstream file(filename.c_str(), std::ios::binary | std::ios::ate);
+    return file.is_open() ? static_cast<size_t>(file.tellg()) : 0;
+}
+
+mpz_class reconstruct(const std::vector<std::pair<mpz_class, int> >& factors) {
+    mpz_class product = 1;
+    for (size_t i = 0; i < factors.size(); ++i) {
+        mpz_class power;
+        mpz_pow_ui(power.get_mpz_t(), factors[i].first.get_mpz_t(), factors[i].second);
+        product *= power;
+    }
+    return product;
+}
+
+mpz_class product(const std::vector<mpz_class>& factors) {
+    mpz_class result = 1;
+    for (size_t i = 0; i < factors.size(); ++i) {
+        result *= factors[i];
+    }
+    return result;
+}
+
+void clean_test_files() {
+    for (size_t i = 0; i < sizeof(test_files) / sizeof(test_files[0]); ++i) {
+        std::remove(test_files[i]);
     }
 }
 
@@ -38,6 +112,19 @@ void test_misc_helpers() {
     check(urlencode("a/b?c") == "a%2fb%3fc", "urlencode escapes reserved ASCII characters");
 }
 
+void test_misc_file_helpers() {
+    check(write_file("unit_source.txt", "first\nsecond\n"), "create append source fixture");
+    check(write_file("unit_append.txt", "existing\n"), "create append destination fixture");
+    append_file("unit_source.txt", "unit_append.txt");
+    check(read_file("unit_append.txt") == "existing\nfirst\nsecond\n", "append_file appends source lines");
+
+    check(write_file("unit_resize.txt", "abcdef"), "create file-size fixture");
+    fchsize("unit_resize.txt", 3);
+    check(file_size("unit_resize.txt") == 3, "fchsize truncates a file");
+    delete_file("unit_resize.txt");
+    check(!file_exists("unit_resize.txt"), "delete_file removes a file");
+}
+
 void test_config_defaults() {
     const cfg_t defaults;
     check(defaults.trial_cutoff == 10000, "configuration defaults to trial cutoff 10000");
@@ -49,11 +136,212 @@ void test_config_defaults() {
     check(defaults.result_file_prefix == "alq_", "configuration defaults to the alq_ result prefix");
 }
 
+void test_config_file() {
+    const std::string config_contents =
+            "# comment\n"
+            "[general]\n"
+            "  TrIaL_CuToFf = 1234\n"
+            "PREFER_YAFU = false\n"
+            "qs_k = -0.5\n"
+            "result_file_prefix = test_\n";
+    check(write_file("aliqueit.ini", config_contents), "create configuration fixture");
+
+    cfg_t parsed;
+    parsed.read_config_file();
+    check(parsed.trial_cutoff == 1234, "configuration parser trims whitespace and ignores argument case");
+    check(!parsed.prefer_yafu, "configuration parser reads boolean values");
+    check(parsed.qs_k == -0.5f, "configuration parser reads signed floating-point values");
+    check(parsed.result_file_prefix == "test_", "configuration parser reads string values");
+    std::remove("aliqueit.ini");
+}
+
+void test_factor_helpers() {
+    std::vector<std::pair<mpz_class, int> > factors;
+    factors.push_back(std::make_pair(mpz_class(5), 1));
+    factors.push_back(std::make_pair(mpz_class(2), 1));
+    factors.push_back(std::make_pair(mpz_class(2), 2));
+    factors.push_back(std::make_pair(mpz_class(3), 1));
+    merge_factors(factors);
+    check(factors.size() == 3
+            && factors[0].first == 2 && factors[0].second == 3
+            && factors[1].first == 3 && factors[1].second == 1
+            && factors[2].first == 5 && factors[2].second == 1,
+            "merge_factors sorts and combines repeated primes");
+
+    mpz_class rho_input = 1022117;
+    std::vector<mpz_class> rho_factors;
+    const int rho_count = rho(rho_input, rho_factors, 1, 15000);
+    check(rho_count > 0 && rho_factors.size() == static_cast<size_t>(rho_count)
+            && rho_factors[0] > 1 && rho_factors[0] < rho_input
+            && mpz_divisible_p(rho_input.get_mpz_t(), rho_factors[0].get_mpz_t()),
+            "rho finds a non-trivial factor of a small composite");
+
+    precalc_trial_primes();
+    precalc_mersenne_primes();
+
+    std::vector<std::pair<mpz_class, int> > factored;
+    std::vector<mpz_class> new_factors;
+    check(factor(mpz_class(360), factored, new_factors), "factor succeeds for a small composite");
+    check(reconstruct(factored) == 360, "factor output reconstructs the input");
+    check(factored.size() == 3
+            && factored[0].first == 2 && factored[0].second == 3
+            && factored[1].first == 3 && factored[1].second == 2
+            && factored[2].first == 5 && factored[2].second == 1,
+            "factor returns prime powers with merged exponents");
+
+    factored.clear();
+    check(factor(mpz_class(97), factored, new_factors)
+            && factored.size() == 1 && factored[0].first == 97 && factored[0].second == 1,
+            "factor handles a prime input");
+
+    mpz_class remaining = 12;
+    factored.clear();
+    new_factors.clear();
+    new_factors.push_back(2);
+    add_factors(remaining, factored, new_factors);
+    check(remaining == 3 && new_factors.empty()
+            && factored.size() == 2
+            && factored[0].first == 2 && factored[1].first == 2,
+            "add_factors removes repeated valid factors");
+
+    remaining = 15;
+    factored.clear();
+    new_factors.clear();
+    new_factors.push_back(7);
+    add_factors(remaining, factored, new_factors);
+    check(remaining == 15 && factored.empty() && new_factors.empty(),
+            "add_factors ignores a non-dividing candidate");
+
+    factored.clear();
+    factored.push_back(std::make_pair(mpz_class(2), 3));
+    factored.push_back(std::make_pair(mpz_class(3), 2));
+    mpz_class sigma_value, sigma_product;
+    sigma(factored, sigma_value, sigma_product);
+    check(sigma_product == 72 && sigma_value == 195,
+            "sigma calculates the divisor sum and reconstructed value");
+}
+
+void test_log_parsers_and_polynomial_conversion() {
+    const std::string generic_log =
+            "Factoring input 12\n"
+            "prp = 5\n"
+            "Factoring input 8051\n"
+            "factor prp = 83\n"
+            "factor prp = 97\n"
+            "factor prp = 89\n";
+    check(write_file("unit_log.txt", generic_log), "create generic log fixture");
+
+    std::vector<mpz_class> factors;
+    cfg.save_log = false;
+    check(find_log_factors("unit_log.txt", "8051", " prp", " = ", factors) == 2
+            && factors.size() == 2 && factors[0] == 83 && factors[1] == 97,
+            "generic log parser reads factors from the matching input section");
+
+    factors.clear();
+    check(find_log_factors("unit_log.txt", "999", " prp", " = ", factors, false) == 0
+            && factors.empty(),
+            "generic log parser returns no factors for a missing input");
+
+    const std::string yafu_input = "136554001484206664091940942975942909449347548867";
+    const std::string yafu_fixture = read_file(fixture_path("yafu_factor_found.log"));
+    check(!yafu_fixture.empty(), "load YAFU factor-found fixture");
+    check(write_file("factor.log", yafu_fixture), "stage YAFU fixture as factor.log");
+    factors.clear();
+    check(find_log_factors("factor.log", yafu_input, " prp", " = ", factors) == 2
+            && factors.size() == 2
+            && factors[0] == mpz_class("2397608008541716788346011429165608899")
+            && factors[1] == mpz_class("56954264833"),
+            "YAFU fixture parses through the factor.log parser path");
+
+    const std::string msieve_input = "811505191102445039375290833964366350318476944736797";
+    const std::string msieve_fixture = read_file(fixture_path("msieve_factor_found.log"));
+    check(!msieve_fixture.empty(), "load msieve factor-found fixture");
+    check(write_file("msieve.log", msieve_fixture), "stage msieve fixture as msieve.log");
+    factors.clear();
+    check(find_log_factors("msieve.log", msieve_input, "factor:", "factor:", factors) == 2
+            && factors.size() == 2
+            && factors[0] == mpz_class("2943360793864529")
+            && factors[1] == mpz_class("275707005676652817147401559007156493"),
+            "msieve fixture parses through the msieve.log parser path");
+
+    const char * const pending_fixtures[][4] = {
+        {"ggnfs_factor_found.log", "ggnfs.log", "factor:", "factor:"},
+        {"test_factor_found.log", "test.log", "factor:", "factor:"}
+    };
+    for (size_t i = 0; i < sizeof(pending_fixtures) / sizeof(pending_fixtures[0]); ++i) {
+        const std::string source_name = pending_fixtures[i][0];
+        if (!file_exists(fixture_path(source_name))) {
+            std::cout << "[SKIP] " << source_name << " not supplied yet\n";
+            continue;
+        }
+
+        const std::string contents = read_file(fixture_path(source_name));
+        const std::string log_name = pending_fixtures[i][1];
+        check(write_file(log_name, contents), "stage " + source_name + " as " + log_name);
+        factors.clear();
+        const int parsed_count = find_log_factors(log_name, yafu_input,
+                pending_fixtures[i][2], pending_fixtures[i][3], factors, false);
+        check(parsed_count > 0 && product(factors) == mpz_class(yafu_input),
+                source_name + " parses a complete factorization");
+    }
+
+    const std::string ecm_log =
+            "Using B1=100\n"
+            "Factor found: 83\n"
+            "Using B1=100\n"
+            "Factor found: 97\n";
+    check(write_file("unit_ecm.log", ecm_log), "create ECM log fixture");
+    cfg.log_file = "unit_ecm_parsed.log";
+    factors.clear();
+    check(find_log_factors_gmp_ecm("unit_ecm.log", "8051", "Factor found", ": ", factors) == 2
+            && factors.size() == 2 && factors[0] == 83 && factors[1] == 97,
+            "GMP-ECM log parser reads factors from curve sections");
+    const std::string parsed_ecm_log = read_file("unit_ecm_parsed.log");
+    check(parsed_ecm_log.find("Curve 1:\n") != std::string::npos
+            && parsed_ecm_log.find("Curve 2:\n") != std::string::npos,
+            "GMP-ECM parser labels saved output by curve");
+
+    const std::string poly_fixture =
+            "N 1000036000099\n"
+            "SKEW 1.25\n"
+            "R0 1\n"
+            "R1 2\n"
+            "A0 3\n"
+            "A1 4\n"
+            "EXTRA fixture-value\n";
+    check(write_file("unit_poly.fb", poly_fixture), "create polynomial fixture");
+    check(convert_poly("unit_poly.fb", "unit_poly"), "convert_poly accepts required polynomial fields");
+    const std::string converted_poly = read_file("unit_poly.poly");
+    check(converted_poly.find("n:  1000036000099") != std::string::npos
+            && converted_poly.find("skew:  1.25") != std::string::npos
+            && converted_poly.find("c0:  3") != std::string::npos
+            && converted_poly.find("# EXTRA  fixture-value") != std::string::npos,
+            "convert_poly maps known fields and preserves unknown fields as comments");
+
+    check(write_file("unit_bad_poly.fb", "N 1000036000099\nSKEW 1\nR0 1\nR1 2\n"),
+            "create incomplete polynomial fixture");
+    check(!convert_poly("unit_bad_poly.fb", "unit_bad_poly")
+            && !file_exists("unit_bad_poly.poly"),
+            "convert_poly rejects missing required fields and removes partial output");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char ** argv) {
+    if (argc != 2) {
+        std::cerr << "Expected the test fixture directory as the sole argument\n";
+        return 2;
+    }
+    fixture_directory = argv[1];
+    clean_test_files();
+    cfg.log_file = "aliqueit.log";
     test_misc_helpers();
+    test_misc_file_helpers();
     test_config_defaults();
+    test_config_file();
+    test_factor_helpers();
+    test_log_parsers_and_polynomial_conversion();
+    clean_test_files();
 
     std::cout << checks - failures << '/' << checks << " checks passed\n";
     return failures == 0 ? 0 : 1;
