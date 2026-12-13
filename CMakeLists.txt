@@ -33,6 +33,7 @@ target_link_libraries(aliqueit aliqueit_core)
 if(BUILD_TESTING)
     add_executable(aliqueit_unit_tests tests/unit_tests.cc)
     target_link_libraries(aliqueit_unit_tests aliqueit_core)
+    add_dependencies(aliqueit_unit_tests aliqueit)
     set(ALIQUEIT_TEST_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/unit_test_work")
     file(MAKE_DIRECTORY "${ALIQUEIT_TEST_WORK_DIR}")
     add_test(NAME aliqueit_unit_tests

@@ -45,13 +45,8 @@ cfg_t::cfg_t() {
     //Name (and path, if needed) of your msieve executable.
     msieve_cmd = "msieve";
 
-    //Name (and path, if needed) of your ggnfs executable.
-    ggnfs_cmd = "c:\\strawberry\\perl\\bin\\perl.exe \"c:\\program files (x86)\\ggnfs\\bin\\factMsieve.pl\"";
-
-    //Take out the trash if factorisation was successful.
-    ggnfs_clean_cmd = "del cols*.* deps*.* factor.easy lpindex*.* rels*.* "
-            " numFF.txt numrels.txt tmp.job spmat sp-index test.fb matsave matsave.bak "
-            " test.dat*";
+    //Name (and path, if needed) of your CADO-nfs executable.
+    cadonfs_cmd = "cado-nfs.py";
 
     //Don't show msieve/yafu output on screen for composites smaller than this limit (avoids screen spam).
     hide_output_limit = 70;
@@ -68,11 +63,6 @@ cfg_t::cfg_t() {
     //Null device (for redirecting unwanted output to).
     null_device = "nul"; //windows
     //null_device = "/dev/null";	//linux
-
-    //Shell command to create a directory
-    makedir_cmd = "mkdir";
-
-
 
     //Save result output to this file + "<sequence_number>.elf"
     result_file_prefix = "alq_";
@@ -202,10 +192,8 @@ void cfg_t::read_config_file() {
             yafu_cmd = val;
         } else if (arg == "msieve_cmd") {
             msieve_cmd = val;
-        } else if (arg == "ggnfs_cmd") {
-            ggnfs_cmd = val;
-        } else if (arg == "ggnfs_clean_cmd") {
-            ggnfs_clean_cmd = val;
+        } else if (arg == "cadonfs_cmd") {
+            cadonfs_cmd = val;
         } else if (arg == "result_file_prefix") {
             result_file_prefix = val;
         } else if (arg == "log_file") {

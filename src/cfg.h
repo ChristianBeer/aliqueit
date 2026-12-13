@@ -19,8 +19,7 @@ public:
     string ecmpy_cmd;
     string yafu_cmd;
     string msieve_cmd;
-    string ggnfs_cmd;
-    string ggnfs_clean_cmd;
+    string cadonfs_cmd;
     unsigned int hide_output_limit;
     unsigned int neat_factor_limit_ecm;
     unsigned int neat_factor_limit_pm1;

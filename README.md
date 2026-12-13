@@ -3,7 +3,7 @@
 
 A C++ program for computing and verifying aliquot sequences. Designed to be run autonomously.
 
-The actual factoring is mostly done with external programs. Trial division and Pollard rho are done internally, P-1/P+1/ECM are done with GMP-ECM, QS is done with Msieve or YAFU, and GNFS is done with ggnfs. Aliqueit tries to minimise the time spent factoring by running different methods to different depths depending on the composite size, though you're better off just using the "-y" argument and letting YAFU handle all that nowadays.
+The actual factoring is mostly done with external programs. Trial division and Pollard rho are done internally, P-1/P+1/ECM are done with GMP-ECM, QS is done with Msieve or YAFU, and GNFS is done with CADO-NFS. Aliqueit tries to minimise the time spent factoring by running different methods to different depths depending on the composite size, though you're better off just using the "-y" argument and letting YAFU handle all that nowadays.
 
 The code can be compiled on Linux using gcc and Windows using Visual Studio. You'll need a GMP lib for your platform.
 
@@ -58,13 +58,35 @@ An interruption during a result-file write may leave
 a complete or partial final line; normal ELF resume handling still applies.
 Windows retains the existing command-launch behavior.
 
+Known factors are saved throughout each sequence in
+`<result_file_prefix><sequence>.ckp`, one factor per line. Factors are appended
+using the system shell, skipping factors already in the file. At startup the
+file is created if missing (the run stops if it is not writable), and duplicate
+or non-numeric lines are removed. Matching factors are applied to the value being
+resumed, primes before composites. If the checkpoint has no matching factors,
+Aliqueit also checks the last 100 KiB of the log for the same value. Run only one
+Aliqueit process per sequence at a time. On
+Windows, checkpoint paths cannot contain `%` or `!` because the shell can
+expand them.
+
 ## External factoring programs
 
 * [Most everything, incl. x64 versions](http://gilchrist.ca/jeff/factoring/)
-* [GMP-ECM](http://gforge.inria.fr/projects/ecm/)
+* [GMP-ECM](https://gitlab.inria.fr/zimmerma/ecm)
 * [Msieve](http://sourceforge.net/projects/msieve/)
 * [YAFU](http://sourceforge.net/projects/yafu/)
-* [GGNFS](http://sourceforge.net/projects/ggnfs/)
+* [CADO-NFS](https://gitlab.com/cado-nfs/cado-nfs)
+
+Set `cadonfs_cmd` to the CADO-NFS command. Each GNFS run uses a
+`gnfs_<number>` subdirectory of Aliqueit's startup working directory. It is
+removed after factors are found and retained otherwise for resuming. Aliqueit
+checks its single `.log` file for factors before resuming with the
+`.parameters_snapshot.<number>` file with the highest number. If either
+required file is missing, multiple logs exist, or multiple snapshots share the
+highest number,
+the work directory is retained, an error is reported, and Aliqueit exits.
+Directory creation
+uses the operating system API; the legacy `makedir_cmd` setting is ignored.
 
 ## Tutorials
 

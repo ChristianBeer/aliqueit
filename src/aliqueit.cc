@@ -9,17 +9,25 @@
 
 #include <vector>
 #include <map>
+#include <set>
 #include <fstream>
 #include <sstream>
 #include <iostream>
 #include <algorithm>
 #include <cstring>
+#include <cerrno>
+#include <cstdio>
 #include <stdlib.h>
 #include <ctype.h>
 #include <math.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#else
+#include <dirent.h>
+#endif
 #ifndef _WIN32
-#include <cerrno>
-#include <cstdio>
 #include <csignal>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -227,6 +235,29 @@ int run_command(const string &command) { return system(command.c_str()); }
 
 const string version = "v1.13";
 
+string aliqueit_working_directory;
+
+bool initialize_working_directory() {
+    aliqueit_working_directory.clear();
+    vector<char> cwd(256);
+    for (;;) {
+#ifdef _WIN32
+        char *result = _getcwd(&cwd[0], static_cast<int>(cwd.size()));
+#else
+        char *result = getcwd(&cwd[0], cwd.size());
+#endif
+        if (result) {
+            aliqueit_working_directory = result;
+            return true;
+        }
+        if (errno != ERANGE) {
+            cerr << "ERROR: cannot determine working directory: " << strerror(errno) << endl;
+            return false;
+        }
+        cwd.resize(cwd.size() * 2);
+    }
+}
+
 
 vector<unsigned int> trial_primes; //precalced primes for trial factoring
 vector<pair<unsigned int, mpz_class> > mersenne_primes; //storage for pre calculated mersenne primes
@@ -336,6 +367,53 @@ int find_log_factors(string fname, string input_number, string required_on_line,
         append_file(fname, cfg.log_file);
     }
     return found_factors;
+}
+
+//finds and validates the complete factorization in a CADO-NFS log
+
+int find_log_factors_cado(string fname, string input_number, string required_on_line, string prefix, vector<mpz_class> & factors) {
+    ifstream ftmp(fname.c_str());
+    if (!ftmp.is_open()) {
+        log_and_print("ERROR: cannot open factor log: " + fname + "\n");
+        return 0;
+    }
+    string line, factor;
+    vector<mpz_class> found;
+    while (getline(ftmp, line)) {
+        check_interrupt();
+        size_t pos = line.find(prefix);
+        if (pos == string::npos || line.find(required_on_line) == string::npos) continue;
+        stringstream values(line.substr(pos + prefix.size()));
+        vector<mpz_class> candidate;
+        mpz_class remaining(input_number, 10);
+        bool valid = true;
+        while (values >> factor) {
+            if (!isnumber(factor)) {
+                valid = false;
+                break;
+            }
+            mpz_class value(factor, 10);
+            if (value <= 1 || !mpz_divisible_p(remaining.get_mpz_t(), value.get_mpz_t())) {
+                valid = false;
+                break;
+            }
+            remaining /= value;
+            candidate.push_back(value);
+        }
+        if (!valid || candidate.size() < 2 || remaining != 1) {
+            log_and_print("WARNING: invalid factors in log: " + fname + "\n");
+            continue;
+        }
+        found = candidate;
+    }
+    if (ftmp.bad()) {
+        log_and_print("ERROR: cannot read factor log: " + fname + "\n");
+        return 0;
+    }
+    ftmp.close();
+    if (cfg.save_log) append_file(fname, cfg.log_file);
+    factors.insert(factors.end(), found.begin(), found.end());
+    return static_cast<int>(found.size());
 }
 
 //finds factors in a gmp-ecm log file and only saves the relevant parts
@@ -625,7 +703,7 @@ int run_rho(mpz_class & input_number, vector<mpz_class> & new_factors) {
 
 //returns #factors found
 
-int run_yafu(string input_number, vector<mpz_class> & new_factors) {
+int run_yafu_siqs(string input_number, vector<mpz_class> & new_factors) {
     delete_file("factor.log"); //remove old log...
 
     string hide_output = "";
@@ -648,7 +726,7 @@ int run_yafu(string input_number, vector<mpz_class> & new_factors) {
 
 //returns #factors found
 
-int run_factor(string input_number, vector<mpz_class> & new_factors, bool no_ecm, bool pretest_only) {
+int run_yafu_factor(string input_number, vector<mpz_class> & new_factors, bool no_ecm, bool pretest_only) {
     delete_file("factor.log"); //remove old log...
 
     string hide_output = "";
@@ -701,12 +779,12 @@ int run_msieve(string input_number, vector<mpz_class> & new_factors) {
 int run_qs(string input_number, vector<mpz_class> & new_factors) {
     int num_found;
     if (cfg.prefer_yafu) {
-        if (!(num_found = run_yafu(input_number, new_factors))) {
+        if (!(num_found = run_yafu_siqs(input_number, new_factors))) {
             num_found = run_msieve(input_number, new_factors);
         }
     } else {
         if (!(num_found = run_msieve(input_number, new_factors))) {
-            num_found = run_yafu(input_number, new_factors);
+            num_found = run_yafu_siqs(input_number, new_factors);
         }
     }
     return num_found;
@@ -773,41 +851,153 @@ void run_msieve_polyfind(string input_number, string poly_name) {
     convert_poly("msieve.fb", poly_name);
 }
 
-//run gnfs using ggnfs, optionally first running msieve to find a poly
+string checkpoint_path;
+
+bool initialize_factor_checkpoint(const mpz_class &sequence) {
+    checkpoint_path = cfg.result_file_prefix + sequence.get_str() + ".ckp";
+    ofstream touch(checkpoint_path.c_str(), ios::app | ios::binary);
+    if (!touch.is_open()) {
+        log_and_print("ERROR: cannot create or write factor checkpoint: " + checkpoint_path + "\n");
+        return false;
+    }
+    touch.close();
+
+    //read once, drop duplicates and non-numeric lines, rewrite only if something was dropped
+    vector<mpz_class> unique_factors;
+    bool changed = false;
+    {
+        set<mpz_class> seen;
+        ifstream input(checkpoint_path.c_str(), ios::binary);
+        string line;
+        while (getline(input, line)) {
+            if (!line.empty() && line[line.size() - 1] == '\r') line.erase(line.size() - 1);
+            if (line.empty() || !isnumber(line)) {
+                changed = true;
+                continue;
+            }
+            mpz_class factor(line);
+            if (factor <= 1 || !seen.insert(factor).second) {
+                changed = true;
+                continue;
+            }
+            unique_factors.push_back(factor);
+        }
+    }
+    if (!changed) return true;
+    ofstream output(checkpoint_path.c_str(), ios::trunc | ios::binary);
+    if (!output.is_open()) {
+        log_and_print("ERROR: cannot rewrite factor checkpoint: " + checkpoint_path + "\n");
+        return false;
+    }
+    for (size_t i = 0; i < unique_factors.size(); ++i) output << unique_factors[i].get_str() << "\n";
+    output.close();
+    if (output.fail()) {
+        log_and_print("ERROR: cannot rewrite factor checkpoint: " + checkpoint_path + "\n");
+        return false;
+    }
+    return true;
+}
+
+void checkpoint_factor(const mpz_class &factor) {
+    if (checkpoint_path.empty() || factor <= 1) return;
+    {
+        //scan the file instead of caching its contents in memory
+        const string wanted = factor.get_str();
+        ifstream input(checkpoint_path.c_str(), ios::binary);
+        string line;
+        while (getline(input, line)) {
+            if (!line.empty() && line[line.size() - 1] == '\r') line.erase(line.size() - 1);
+            if (line == wanted) return;
+        }
+    }
+    run_command("echo " + factor.get_str() + " >> " + quote_path(checkpoint_path));
+}
+
+//run cado-nfs using CADO
 
 int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
     log_msg("\n", false);
-    log_msg("c" + tostring(input_number.size()) + ": running gnfs (ggnfs)...\n");
-
-    string dir = "ggnfs_" + input_number;
-    run_command(cfg.makedir_cmd + " " + dir);
-    cd(dir);
-    ofstream fo("test.n");
-    fo << "n: " << input_number << endl;
-    fo.close();
-
-    if (cfg.use_msieve_polyfind) {
-        run_msieve_polyfind(input_number, "test");
+    log_msg("c" + tostring(input_number.size()) + ": running gnfs (CADO)...\n");
+    if (input_number.empty() || !isnumber(input_number)) {
+        log_and_print("ERROR: invalid GNFS input number\n");
+        return 0;
     }
+    if (aliqueit_working_directory.empty()) {
+        log_and_print("ERROR: working directory was not initialized\n");
+        return 0;
+    }
+    string dir = aliqueit_working_directory + "/gnfs_" + input_number;
+    DirectoryStatus status = directory_status(dir);
+    if (status == DIRECTORY_ERROR) return 0;
 
-    run_command(cfg.ggnfs_cmd + " " + dir + "/test");
-    int num_found = find_log_factors("ggnfs.log", input_number, "factor:", "factor:", new_factors); //factMsieve.pl syntax
+    const size_t initial_factor_count = new_factors.size();
+    string logfile, command;
+    int num_found = 0;
+    if (status == DIRECTORY_EXISTS) {
+        if (!find_unique_file(dir, ".log", logfile)) {
+            log_and_print("ERROR: incomplete CADO-NFS working directory; stopping: " + dir + "\n");
+            exit(EXIT_FAILURE);
+        }
+        if (!ifstream(logfile.c_str()).is_open()) {
+            log_and_print("ERROR: cannot read CADO-NFS log; stopping: " + logfile + "\n");
+            exit(EXIT_FAILURE);
+        }
+        num_found = find_log_factors_cado(logfile, input_number, "Factors:", "Factors:", new_factors);
+        if (!num_found) {
+            string snapshot;
+            if (!find_latest_snapshot(dir, snapshot)) {
+                log_and_print("ERROR: incomplete CADO-NFS working directory; stopping: " + dir + "\n");
+                exit(EXIT_FAILURE);
+            }
+            command = cfg.cadonfs_cmd + " " + quote_path(snapshot);
+        }
+    } else {
+        if (!ensure_directory(dir)) return 0;
+        command = cfg.cadonfs_cmd + " " + input_number + " workdir=" + quote_path(dir);
+    }
     if (!num_found) {
-        num_found = find_log_factors("test.log", input_number, "factor:", "factor:", new_factors); //factmsieve.py syntax
+        int command_status = run_command(command);
+        if (command_status != 0) {
+            log_and_print("ERROR: CADO-NFS failed for " + input_number + "\n");
+        }
+        if (!find_unique_file(dir, ".log", logfile)) {
+            log_and_print("ERROR: incomplete CADO-NFS working directory; stopping: " + dir + "\n");
+            exit(EXIT_FAILURE);
+        }
+        if (!ifstream(logfile.c_str()).is_open()) {
+            log_and_print("ERROR: cannot read CADO-NFS log; stopping: " + logfile + "\n");
+            exit(EXIT_FAILURE);
+        }
+        vector<mpz_class> command_factors;
+        num_found = find_log_factors_cado(logfile, input_number, "Factors:", "Factors:", command_factors);
+        if (!num_found) {
+            string snapshot;
+            if (!find_latest_snapshot(dir, snapshot)) {
+                log_and_print("ERROR: incomplete CADO-NFS working directory; stopping: " + dir + "\n");
+                exit(EXIT_FAILURE);
+            }
+        }
+        if (command_status != 0) return 0;
+        new_factors.insert(new_factors.end(), command_factors.begin(), command_factors.end());
     }
     if (!num_found) {
-        num_found = find_log_factors("ggnfs.log", input_number, "-> p: ", "-> p: ", new_factors); //factLat.pl syntax
+        cout << "WARNING: couldn't find factor in CADO logfile" << endl;
+    } else {
+        check_interrupt();
+        for (size_t i = initial_factor_count; i < new_factors.size(); ++i)
+            checkpoint_factor(new_factors[i]);
+        check_interrupt();
+        if (!remove_directory_tree(dir)) {
+            log_and_print("WARNING: CADO-NFS working directory was not completely removed: " + dir + "\n");
+        }
     }
-    if (num_found) {
-        run_command(cfg.ggnfs_clean_cmd); //remove work files
-    }
-    cd("..");
     return num_found;
 }
 
 //prints a log msg and adds <factor> to <factors>
 
 void found_factor(mpz_class & factor, vector<pair<mpz_class, int> > & factors) {
+    checkpoint_factor(factor);
     log_msg("*** prp" + tostring(factor.get_str().size()) + " = " + factor.get_str() + "\n");
     factors.push_back(make_pair(factor, 1));
 }
@@ -843,6 +1033,7 @@ void add_factors(mpz_class & n, vector<pair<mpz_class, int> > & factors, vector<
                 mpz_divexact(n.get_mpz_t(), n.get_mpz_t(), new_factors[j].get_mpz_t());
             }
         } else {
+            checkpoint_factor(new_factors[j]);
             log_msg("*** c" + tostring(new_factors[j].get_str().size()) + " = " + new_factors[j].get_str() + "\n");
             factor(new_factors[j], factors, empty_dummy, false); //factor the found factor further and add its prime components to <factors>
         }
@@ -905,11 +1096,11 @@ bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_cla
             if (run_rho(n, new_factors)) {
                 //found rho factor
             } else if (max_cofactor > 0 && (int) input.size() >= max_cofactor) {
-                if (run_factor(input, new_factors, skip_ecm, true) == 0) {
+                if (run_yafu_factor(input, new_factors, skip_ecm, true) == 0) {
                     log_msg("*** Max cofactor found... " + input + "\n");
                     return false;
                 }
-            } else if (run_factor(input, new_factors, skip_ecm, false)) {
+            } else if (run_yafu_factor(input, new_factors, skip_ecm, false)) {
                 // yafu factored the number
             } else if (cfg.stop_on_failure) {
                 cout << "WARNING: yafu failed to find a factor. This really shouldn't happen." << endl;
@@ -1085,6 +1276,7 @@ void parse_elf(mpz_class & seq, int & index, mpz_class & n, mpz_class & last_n, 
                 log_and_print(warning_header + "partial last line. Resuming...\n");
                 //add factors to external_factors
                 for (size_t j = 0; j < factors.size(); ++j) {
+                    checkpoint_factor(factors[j].first);
                     for (int k = 0; k < factors[j].second; ++k) {
                         external_factors.push_back(factors[j].first);
                     }
@@ -1127,18 +1319,39 @@ void save_result(mpz_class & sequence, string s) {
     f.close();
 }
 
-//scans through the last 100KB of the log file looking for matching factors for our current number
+//Uses sequence checkpoints first, then scans the last 100KB of the log.
 
-void find_previous_factors(mpz_class & n, vector<mpz_class> & factors) {
+void find_previous_factors(const mpz_class & n, vector<mpz_class> & factors) {
+    bool found_in_checkpoint = false;
+    mpz_class rest = n;
+    string line;
+    //primes first, then composites that still divide what is left, so subfactors are never skipped
+    for (int pass = 0; pass < 2; ++pass) {
+        ifstream input(checkpoint_path.c_str(), ios::binary);
+        while (getline(input, line)) {
+            if (!line.empty() && line[line.size() - 1] == '\r') line.erase(line.size() - 1);
+            if (line.empty() || !isnumber(line)) continue;
+            mpz_class factor(line);
+            if (factor <= 1 || (mpz_probab_prime_p(factor.get_mpz_t(), 25) != 0) != (pass == 0)) continue;
+            if (!mpz_divisible_p(rest.get_mpz_t(), factor.get_mpz_t())) continue;
+            mpz_divexact(rest.get_mpz_t(), rest.get_mpz_t(), factor.get_mpz_t());
+            found_in_checkpoint = true;
+            if (find(factors.begin(), factors.end(), factor) != factors.end()) continue;
+            factors.push_back(factor);
+            cout << "using previously found factor " << factor.get_str() << endl;
+        }
+    }
+    if (found_in_checkpoint) return;
+
     ifstream f(cfg.log_file.c_str());
     if (!f.is_open()) {
         return;
     }
     f.seekg(-102400, ios_base::end); //parse the last 100KB of the log
     if (f.tellg() == (streampos) - 1) {
+        f.clear();
         f.seekg(0); //start at the beginning then
     }
-    string line;
     bool scanning = false;
     mpz_class factor;
     string sn = n.get_str();
@@ -1150,7 +1363,8 @@ void find_previous_factors(mpz_class & n, vector<mpz_class> & factors) {
             size_t o = line.find(" = ");
             if (o != line.npos) {
                 factor.set_str(line.substr(o + 3), 10);
-                if (mpz_divisible_p(n.get_mpz_t(), factor.get_mpz_t())) {
+                if (mpz_divisible_p(n.get_mpz_t(), factor.get_mpz_t()) &&
+                        find(factors.begin(), factors.end(), factor) == factors.end()) {
                     factors.push_back(factor);
                     cout << "using previously found factor " << factor.get_str() << endl;
                 }
@@ -1234,6 +1448,7 @@ bool submit_elf(mpz_class & seq, int from_iteration) {
 
 int aliqueit_main(int argc, char ** argv) {
     install_interrupt_handler();
+    if (!initialize_working_directory()) return 1;
     if (argc < 2) {
         print_help();
         return 1;
@@ -1368,6 +1583,7 @@ int aliqueit_main(int argc, char ** argv) {
         check_interrupt();
         return 0; //return OK. Any error will have triggered an exit( 1 ) already
     }
+    if (!initialize_factor_checkpoint(seq)) return 1;
     if (!index && n == 0) {
         n = seq;
         parse_elf(seq, index, n, last_n, external_factors, false); //verify elf and resume from end...
@@ -1386,7 +1602,7 @@ int aliqueit_main(int argc, char ** argv) {
 
     vector<pair<mpz_class, int> > factors; //vector<pair<p_i,x_i> >, n = product(p_i^x_i)
 
-    find_previous_factors(n, external_factors); //see if we can find any previously found factors
+    find_previous_factors(n, external_factors);
 
     for (; n != 1; ++index) {
         check_interrupt();

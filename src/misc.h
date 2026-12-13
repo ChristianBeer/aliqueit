@@ -54,6 +54,27 @@ void set_priority(int priority);
 //change current working directory
 void cd(string new_dir);
 
+enum DirectoryStatus { DIRECTORY_ERROR, DIRECTORY_MISSING, DIRECTORY_EXISTS };
+DirectoryStatus directory_status(const string &dir);
+
+//Create a directory or accept an existing directory.
+bool ensure_directory(const string &dir);
+
+//Remove a directory tree without following symbolic links.
+bool remove_directory_tree(const string &dir);
+
+//quotes a path for use in a shell command
+string quote_path(const string &path);
+
+//finds files in <dir> ending in <suffix>, or containing <suffix> followed by a number if <numbered>
+bool find_matching_files(const string &dir, const string &suffix, bool numbered, vector<string> &matches);
+
+//finds the single file in <dir> with the given extension
+bool find_unique_file(const string &dir, const string &extension, string &filename);
+
+//finds the CADO-NFS *.parameters_snapshot.<number> file with the highest number in <dir>
+bool find_latest_snapshot(const string &dir, string &filename);
+
 //deletes a file
 void delete_file(string file);
 

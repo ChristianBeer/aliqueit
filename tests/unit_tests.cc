@@ -5,6 +5,12 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#include <limits.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "aliqueit.h"
 #include "cfg.h"
@@ -25,7 +31,7 @@ const char * const test_files[] = {
     "unit_log.txt",
     "factor.log",
     "msieve.log",
-    "ggnfs.log",
+    "cadonfs.log",
     "test.log",
     "unit_ecm.log",
     "unit_ecm_parsed.log",
@@ -143,7 +149,7 @@ void test_misc_file_helpers() {
 void test_config_defaults() {
     const cfg_t defaults;
     check(defaults.trial_cutoff == 10000, "configuration defaults to trial cutoff 10000");
-    check(defaults.gnfs_cutoff == 99, "configuration defaults to GNFS cutoff 99");
+    check(defaults.gnfs_cutoff == 99, "configuration defaults to NFS cutoff 99");
     check(defaults.detect_merge, "configuration enables merge detection by default");
     check(!defaults.stop_on_failure, "configuration retries failures by default");
     check(defaults.prefer_yafu, "configuration prefers YAFU by default");
@@ -286,6 +292,357 @@ void test_ecm_autoinc() {
     cfg = saved_cfg;
 }
 
+#ifndef _WIN32
+bool gnfs_exits_with_failure(const std::string& input) {
+    std::cout.flush();
+    std::cerr.flush();
+    pid_t child = fork();
+    if (child == -1) return false;
+    if (child == 0) {
+        std::vector<mpz_class> factors;
+        run_gnfs(input, factors);
+        _exit(0);
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE;
+}
+
+void test_gnfs() {
+    char original[PATH_MAX];
+    char executable[PATH_MAX];
+    char temporary[] = "unit cado 'XXXXXX";
+    if (!getcwd(original, sizeof(original)) ||
+            !realpath(test_executable.c_str(), executable) || !mkdtemp(temporary)) {
+        check(false, "create isolated GNFS test directory");
+        return;
+    }
+    if (chdir(temporary) != 0) {
+        check(false, "enter isolated GNFS test directory");
+        rmdir(temporary);
+        return;
+    }
+    if (!initialize_working_directory()) {
+        check(false, "initialize GNFS working directory");
+        chdir(original);
+        rmdir(temporary);
+        return;
+    }
+    const cfg_t saved_cfg = cfg;
+    cfg.makedir_cmd = "command-that-must-not-be-run";
+    cfg.log_file = "aliqueit.log";
+    cfg.save_log = true;
+    const std::string log_before_missing = read_file("aliqueit.log");
+    check(directory_status("native directory") == DIRECTORY_MISSING &&
+            read_file("aliqueit.log") == log_before_missing,
+            "directory status reports a missing directory without logging");
+    check(ensure_directory("native directory") && ensure_directory("native directory"),
+            "native directory creation accepts new and existing directories");
+    check(directory_status("native directory") == DIRECTORY_EXISTS,
+            "directory status recognizes an existing directory");
+    check(write_file("not_a_directory", "existing file"), "create directory conflict fixture");
+    check(directory_status("not_a_directory") == DIRECTORY_ERROR,
+            "directory status rejects an existing file");
+    check(directory_status("not_a_directory/child") == DIRECTORY_ERROR,
+            "directory status reports inspection errors");
+    check(!ensure_directory("not_a_directory") && read_file("not_a_directory") == "existing file",
+            "native directory creation rejects existing files");
+    check(!ensure_directory("missing_parent/child"),
+            "native directory creation reports a missing parent");
+    check(write_file("native directory/sentinel", "untouched") &&
+            symlink("native directory", "linked_directory") == 0,
+            "create linked directory fixture");
+    check(!remove_directory_tree("linked_directory") &&
+            read_file("native directory/sentinel") == "untouched",
+            "directory cleanup refuses a linked root");
+    std::remove("linked_directory");
+    std::remove("native directory/sentinel");
+    std::remove("not_a_directory");
+    rmdir("native directory");
+    std::remove("aliqueit.log");
+    mpz_class number = mpz_class("260938498861057") * mpz_class("588120598053661")
+            * mpz_class("760926063870977") * mpz_class("773951836515617");
+    const std::string input = number.get_str();
+    const std::string dir = "gnfs_" + input;
+    const std::string logfile = dir + "/arbitrary.log";
+    std::vector<mpz_class> factors;
+    check(write_file("outside_sentinel", "untouched"), "create GNFS cleanup sentinel");
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado success";
+    check(run_gnfs(input, factors) == 4 && product(factors) == number
+            && read_file("aliqueit.log").find("Square Root: Factors:") != std::string::npos,
+            "GNFS passes an absolute workdir and parses the CADO factor log");
+    check(read_file("aliqueit.log").find("ERROR:") == std::string::npos,
+            "GNFS starts without logging an error for a missing workdir");
+    check(access(dir.c_str(), F_OK) != 0 && read_file("outside_sentinel") == "untouched",
+            "GNFS removes successful workdir without following links");
+    char after[PATH_MAX];
+    std::string expected = std::string(original) + "/" + temporary;
+    check(getcwd(after, sizeof(after)) && expected == after,
+            "GNFS leaves the current directory unchanged");
+    if (mkdir("other", 0700) == 0 && chdir("other") == 0) {
+        factors.clear();
+        cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado cached";
+        check(run_gnfs(input, factors) == 4 && product(factors) == number,
+                "GNFS uses the initialized working directory after a directory change");
+        check(access(("../" + dir).c_str(), F_OK) != 0,
+                "GNFS removes the initialized workdir after success");
+        std::remove("aliqueit.log");
+        chdir("..");
+        rmdir("other");
+    } else {
+        check(false, "create directory for GNFS working directory test");
+    }
+
+    check(ensure_directory(dir) && write_file(logfile,
+            "Info:Square Root: Factors: 260938498861057 588120598053661 "
+            "760926063870977 773951836515617\n"),
+            "create completed CADO workdir");
+    factors.clear();
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado failure";
+    check(run_gnfs(input, factors) == 4 && product(factors) == number &&
+            access(dir.c_str(), F_OK) != 0,
+            "GNFS reuses existing factors without running CADO");
+
+    const std::string snapshot = dir + "/custom name.parameters_snapshot.0";
+    check(ensure_directory(dir) && write_file(logfile, "CADO progress\n") &&
+            write_file(snapshot, "snapshot"), "create interrupted CADO workdir");
+    factors.clear();
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado resume";
+    check(run_gnfs(input, factors) == 4 && product(factors) == number &&
+            access(dir.c_str(), F_OK) != 0,
+            "GNFS resumes from the absolute snapshot path and removes the workdir");
+
+    check(ensure_directory(dir) && write_file(logfile, "CADO progress\n") &&
+            write_file(snapshot, "snapshot") &&
+            write_file(dir + "/other.parameters_snapshot.0", "older") &&
+            write_file(dir + "/custom name.parameters_snapshot.1", "older") &&
+            write_file(dir + "/custom name.parameters_snapshot.9", "older") &&
+            write_file(dir + "/custom name.parameters_snapshot.10", "snapshot") &&
+            write_file(dir + "/custom name.parameters_snapshot.100.bak", "not a snapshot") &&
+            write_file(dir + "/custom name.parameters_snapshot.99x", "not a snapshot") &&
+            write_file(dir + "/.parameters_snapshot.999", "not a snapshot") &&
+            mkdir((dir + "/custom name.parameters_snapshot.999").c_str(), 0700) == 0,
+            "create numbered CADO snapshots and non-snapshot files");
+    factors.clear();
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado resume-ten";
+    check(run_gnfs(input, factors) == 4 && product(factors) == number &&
+            access(dir.c_str(), F_OK) != 0,
+            "GNFS selects the highest numbered regular snapshot");
+
+    check(ensure_directory(dir) && write_file(logfile, "CADO progress\n") &&
+            write_file(dir + "/custom name.parameters_snapshot.9", "older") &&
+            write_file(dir + "/custom name.parameters_snapshot.184467440737095516160", "snapshot"),
+            "create snapshots with a large sequence number");
+    factors.clear();
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado resume-big";
+    check(run_gnfs(input, factors) == 4 && product(factors) == number &&
+            access(dir.c_str(), F_OK) != 0,
+            "GNFS compares snapshot numbers beyond integer limits");
+
+    check(ensure_directory(dir) && write_file(logfile, "CADO progress\n"),
+            "create incomplete CADO workdir");
+    factors.clear();
+    check(gnfs_exits_with_failure(input) && file_exists(logfile) &&
+            read_file("aliqueit.log").find("incomplete CADO-NFS working directory; stopping") != std::string::npos,
+            "GNFS logs and exits when the resume snapshot is missing");
+    check(write_file(snapshot, "snapshot") &&
+            write_file(dir + "/other.parameters_snapshot.00", "snapshot"),
+            "create ambiguous CADO snapshots");
+    check(gnfs_exits_with_failure(input) && file_exists(snapshot),
+            "GNFS exits and retains workdir when resume snapshots are ambiguous");
+    std::remove((dir + "/other.parameters_snapshot.00").c_str());
+    check(write_file(dir + "/other.log", "other log"), "create ambiguous existing CADO logs");
+    check(gnfs_exits_with_failure(input) && file_exists(snapshot) && file_exists(logfile),
+            "GNFS exits and retains workdir when existing logs are ambiguous");
+    std::remove((dir + "/other.log").c_str());
+    std::remove(logfile.c_str());
+    check(gnfs_exits_with_failure(input) && file_exists(snapshot),
+            "GNFS exits and retains workdir when the existing log is missing");
+    check(write_file(logfile, "CADO progress\n"), "restore interrupted CADO log");
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado resume-fail";
+    check(run_gnfs(input, factors) == 0 && factors.empty() && file_exists(snapshot) && file_exists(logfile),
+            "GNFS retains workdir when resuming CADO fails");
+    std::remove(snapshot.c_str());
+    std::remove(logfile.c_str());
+    rmdir(dir.c_str());
+
+    factors.clear();
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado invalid";
+    check(gnfs_exits_with_failure(input),
+            "GNFS exits on malformed output without a resume snapshot");
+    check(file_exists(logfile), "GNFS retains the workdir when no factors are found");
+    std::remove(logfile.c_str());
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado unsplit";
+    check(gnfs_exits_with_failure(input),
+            "GNFS exits on unsplit output without a resume snapshot");
+    std::remove(logfile.c_str());
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado multiple";
+    check(gnfs_exits_with_failure(input) && file_exists(logfile),
+            "GNFS exits and retains ambiguous log files from CADO");
+    std::remove(logfile.c_str());
+    std::remove((dir + "/other.log").c_str());
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado missing";
+    check(gnfs_exits_with_failure(input) && access(dir.c_str(), F_OK) == 0,
+            "GNFS exits and retains workdir if CADO produces no log");
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado no-factor";
+    check(run_gnfs(input, factors) == 0 && factors.empty() &&
+            file_exists(dir + "/custom name.parameters_snapshot.3"),
+            "GNFS retains a workdir with a newer snapshot when CADO finds no factors");
+    std::remove((dir + "/custom name.parameters_snapshot.3").c_str());
+    std::remove(logfile.c_str());
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado failure-with-factor";
+    check(run_gnfs(input, factors) == 0 && factors.empty() && file_exists(logfile),
+            "GNFS retains completed output when CADO exits unsuccessfully");
+    std::remove(logfile.c_str());
+    rmdir(dir.c_str());
+    cfg.cadonfs_cmd = "\"" + std::string(executable) + "\" --mock-cado failure";
+    check(gnfs_exits_with_failure(input) && access(dir.c_str(), F_OK) == 0,
+            "GNFS exits when CADO fails and leaves an incomplete workdir");
+    cfg = saved_cfg;
+    std::remove("aliqueit.log");
+    std::remove("outside_sentinel");
+    rmdir(dir.c_str());
+    chdir(original);
+    rmdir(temporary);
+    check(initialize_working_directory(), "restore working directory initialization");
+}
+
+int run_checkpoint_cli(const std::string& executable, const std::string& index,
+        const std::string& value, const std::string& sequence) {
+    std::cout.flush();
+    std::cerr.flush();
+    pid_t child = fork();
+    if (child == -1) return -1;
+    if (child == 0) {
+        if (!freopen("checkpoint_output.txt", "w", stdout) ||
+                !freopen("checkpoint_output.txt", "a", stderr)) _exit(127);
+        if (index.empty()) {
+            execl(executable.c_str(), executable.c_str(), "-e", "-q",
+                    sequence.c_str(), static_cast<char *>(NULL));
+            _exit(127);
+        }
+        execl(executable.c_str(), executable.c_str(), "-e", "-i", index.c_str(), value.c_str(),
+                "-q", sequence.c_str(), static_cast<char *>(NULL));
+        _exit(127);
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+void test_factor_checkpoint() {
+    char original[PATH_MAX];
+    char test_path[PATH_MAX];
+    char temporary[] = "unit_checkpoint_XXXXXX";
+    if (!getcwd(original, sizeof(original)) || !realpath(test_executable.c_str(), test_path) ||
+            !mkdtemp(temporary)) {
+        check(false, "create checkpoint test directory");
+        return;
+    }
+    std::string executable = test_path;
+    executable = executable.substr(0, executable.find_last_of('/')) + "/aliqueit";
+    if (chdir(temporary) != 0) {
+        check(false, "enter checkpoint test directory");
+        rmdir(temporary);
+        return;
+    }
+    const std::string config =
+            "result_file_prefix = unit_\nstop_on_failure = true\n"
+            "ecm_cmd = false\nyafu_cmd = false\nmsieve_cmd = false\nnull_device = /dev/null\n";
+    check(write_file("aliqueit.ini", config + "trial_cutoff = 2\n") &&
+            write_file("aliqueit.log", "*** Starting 8051:0 = 8051 (4 digits)\n*** prp2 = 83\n"),
+            "create legacy short log fixture");
+    check(run_checkpoint_cli(executable, "0", "8051", "8051") == 0 &&
+            read_file("checkpoint_output.txt").find("using previously found factor 83") != std::string::npos &&
+            read_file("unit_8051.ckp") == "83\n97\n",
+            "short-log fallback recovers and checkpoints factors");
+
+    check(write_file("aliqueit.log", std::string(110000, 'x') + "\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "8051") == 0 &&
+            read_file("checkpoint_output.txt").find("using previously found factor 83") != std::string::npos &&
+            read_file("unit_8051.ckp") == "83\n97\n101\n",
+            "checkpoint reuses factors across indices beyond the log window");
+
+    check(write_file("aliqueit.ini", config + "trial_cutoff = 200\n") &&
+            write_file("aliqueit.log", "*** Starting 8051:1 = 8383 (4 digits)\n*** prp2 = 83\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "9999") == 0 &&
+            read_file("checkpoint_output.txt").find("using previously found factor 83") != std::string::npos &&
+            read_file("unit_9999.ckp") == "83\n101\n",
+            "log fallback reuses factors by value when the checkpoint has none");
+
+    check(write_file("unit_8383.ckp", "83\n83\njunk\n101\n") &&
+            write_file("unit_8383.elf", "0 .\t 8383 = 83\n") &&
+            run_checkpoint_cli(executable, "", "", "8383") == 0 &&
+            read_file("unit_8383.ckp") == "83\n101\n" &&
+            read_file("checkpoint_output.txt").find("factor doesn't divide n") == std::string::npos,
+            "checkpoint is deduplicated at startup and not duplicated by ELF or applied factors");
+    std::remove("unit_8383.ckp");
+
+    check(write_file("unit_9995.ckp", "83\n") &&
+            write_file("aliqueit.log", "*** Starting 8051:1 = 8383 (4 digits)\n*** prp3 = 101\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "9995") == 0 &&
+            read_file("checkpoint_output.txt").find("using previously found factor 101") == std::string::npos,
+            "log fallback is skipped when the checkpoint matched");
+    check(write_file("aliqueit.log", ""), "reset log fixture");
+
+    check(write_file("unit_9998.ckp", "junk\n\n-5\n83\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "9998") == 0 &&
+            read_file("checkpoint_output.txt").find("using previously found factor 83") != std::string::npos,
+            "non-numeric checkpoint lines are ignored");
+
+    check(ensure_directory("unit_9997.ckp") &&
+            run_checkpoint_cli(executable, "1", "8383", "9997") != 0 &&
+            read_file("checkpoint_output.txt").find("cannot create or write factor checkpoint") != std::string::npos,
+            "unwritable checkpoint stops startup");
+
+    check(write_file("aliqueit.ini", config + "trial_cutoff = 2\n") &&
+            write_file("unit_7777.ckp", "8383\r\n83\r\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "7777") == 0 &&
+            read_file("unit_7777.elf").find("8383 = 83 * 101") != std::string::npos,
+            "checkpoint reads CRLF and applies subfactors before their composite");
+
+    check(write_file("unit_8383.elf", "0 .\t 8383 = 83\n") &&
+            run_checkpoint_cli(executable, "", "", "8383") == 0 &&
+            read_file("unit_8383.ckp") == "83\n101\n" &&
+            read_file("unit_8383.elf").find("8383 = 83 * 101") != std::string::npos,
+            "partial ELF factors are checkpointed and reused on resume");
+
+    check(write_file("aliqueit.ini", config + "trial_cutoff = 200\nresult_file_prefix = unit 'prefix_\n") &&
+            run_checkpoint_cli(executable, "1", "8383", "7776") == 0 &&
+            read_file("unit 'prefix_7776.ckp") == "83\n101\n",
+            "shell append quotes checkpoint paths with spaces and apostrophes");
+
+    mpz_class cado_number = mpz_class("260938498861057") * mpz_class("588120598053661")
+            * mpz_class("760926063870977") * mpz_class("773951836515617");
+    const std::string cado_input = cado_number.get_str();
+    const std::string cado_dir = "gnfs_" + cado_input;
+    const std::string cado_config = config + "trial_cutoff = 2\ngnfs_cutoff = 1\ncadonfs_cmd = \""
+            + std::string(test_path) + "\" --mock-cado ";
+    check(write_file("aliqueit.ini", cado_config + "success\n") &&
+            run_checkpoint_cli(executable, "0", cado_input, cado_input) == 0 &&
+            access(cado_dir.c_str(), F_OK) != 0 &&
+            read_file("unit_" + cado_input + ".ckp") ==
+                    "260938498861057\n588120598053661\n760926063870977\n773951836515617\n",
+            "CADO factors are checkpointed before its workdir is removed");
+    std::remove(("unit_" + cado_input + ".ckp").c_str());
+    std::remove(("unit_" + cado_input + ".elf").c_str());
+
+    const char *files[] = {"aliqueit.ini", "aliqueit.log", "checkpoint_output.txt",
+            "unit_8051.ckp", "unit_8051.elf", "unit_9999.ckp", "unit_9999.elf", "unit_9998.ckp", "unit_9998.elf", "unit_9997.ckp", "unit_9995.ckp", "unit_9995.elf",
+            "unit_7777.ckp", "unit_7777.elf", "unit_8383.ckp", "unit_8383.elf",
+            "unit 'prefix_7776.ckp", "unit 'prefix_7776.elf"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) std::remove(files[i]);
+    chdir(original);
+    check(rmdir(temporary) == 0, "remove checkpoint test directory");
+}
+
+#endif
+
 void test_log_parsers_and_polynomial_conversion() {
     const std::string generic_log =
             "Factoring input 12\n"
@@ -306,6 +663,17 @@ void test_log_parsers_and_polynomial_conversion() {
     check(find_log_factors("unit_log.txt", "999", " prp", " = ", factors, false) == 0
             && factors.empty(),
             "generic log parser returns no factors for a missing input");
+
+    check(write_file("unit_log.txt", "other result=83 97\nCADO result=83 97\n"),
+            "create CADO marker fixture");
+    factors.clear();
+    check(find_log_factors_cado("unit_log.txt", "8051", "CADO", "result=", factors) == 2
+            && factors.size() == 2 && factors[0] == 83 && factors[1] == 97,
+            "CADO parser uses the supplied line marker and factor prefix");
+    factors.clear();
+    check(find_log_factors_cado("unit_log.txt", "8051", "missing", "result=", factors) == 0
+            && factors.empty(),
+            "CADO parser ignores lines without the required marker");
 
     const std::string yafu_input = "136554001484206664091940942975942909449347548867";
     const std::string yafu_fixture = read_file(fixture_path("yafu_factor_found.log"));
@@ -342,7 +710,7 @@ void test_log_parsers_and_polynomial_conversion() {
             "msieve two factors fixture parses through the msieve.log parser path");
 
     const char * const pending_fixtures[][4] = {
-        {"ggnfs_factor_found.log", "ggnfs.log", "factor:", "factor:"},
+        {"cadonfs_factor_found.log", "cadonfs.log", "factor:", "factor:"},
         {"test_factor_found.log", "test.log", "factor:", "factor:"}
     };
     for (size_t i = 0; i < sizeof(pending_fixtures) / sizeof(pending_fixtures[0]); ++i) {
@@ -442,10 +810,67 @@ int run_mock_ecm(int argc, char ** argv) {
     return 0;
 }
 
+#ifndef _WIN32
+int run_mock_cado(int argc, char ** argv) {
+    if (argc < 3) return 2;
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof(cwd))) return 2;
+    std::string base = cwd;
+    const std::string mode = argv[2];
+    if (mode == "resume" || mode == "resume-fail" || mode == "resume-ten" || mode == "resume-big") {
+        if (argc != 4) return 2;
+        mpz_class number = mpz_class("260938498861057") * mpz_class("588120598053661")
+                * mpz_class("760926063870977") * mpz_class("773951836515617");
+        const std::string dir = base + "/gnfs_" + number.get_str();
+        const std::string version = mode == "resume-ten" ? "10"
+                : mode == "resume-big" ? "184467440737095516160" : "0";
+        if (std::string(argv[3]) != dir + "/custom name.parameters_snapshot." + version ||
+                read_file(argv[3]) != "snapshot") return 2;
+        if (mode == "resume-fail") return 2;
+        return write_file(dir + "/arbitrary.log",
+                "Info:Square Root: Factors: 260938498861057 588120598053661 "
+                "760926063870977 773951836515617\n") ? 0 : 2;
+    }
+    if (argc != 5 || std::string(argv[4]).find("workdir=") != 0) return 2;
+    if (mode == "cached") base = base.substr(0, base.find_last_of('/'));
+    const std::string dir = base + "/gnfs_" + argv[3];
+    if (std::string(argv[4]) != "workdir=" + dir) return 2;
+    if (mode == "missing") return 0;
+    if (mode == "failure") return 2;
+    if (mode == "no-factor") {
+        return write_file(dir + "/arbitrary.log", "CADO progress\n") &&
+                write_file(dir + "/custom name.parameters_snapshot.3", "snapshot") ? 0 : 2;
+    }
+    if (mode == "success") {
+        if (mkdir((dir + "/nested").c_str(), 0700) != 0 ||
+                !write_file(dir + "/nested/state", "temporary") ||
+                symlink("..", (dir + "/outside_link").c_str()) != 0) return 2;
+    }
+    std::ofstream log((dir + "/arbitrary.log").c_str());
+    log << "PID3077815 2026-12-12 23:56:17,656 Info:Square Root: Factors: ";
+    if (mode == "unsplit") log << argv[3];
+    else log << "260938498861057 588120598053661 760926063870977 773951836515617";
+    if (mode == "invalid") log << " invalid";
+    log << '\n';
+    log.close();
+    if (!log) return 2;
+    if (mode == "multiple") {
+        std::ofstream other((dir + "/other.log").c_str());
+        if (!other) return 2;
+    }
+    return mode == "failure-with-factor" ? 2 : 0;
+}
+#endif
+
 int main(int argc, char ** argv) {
     if (argc > 1 && std::string(argv[1]) == "--mock-ecm") {
         return run_mock_ecm(argc, argv);
     }
+#ifndef _WIN32
+    if (argc > 1 && std::string(argv[1]) == "--mock-cado") {
+        return run_mock_cado(argc, argv);
+    }
+#endif
     if (argc != 2) {
         std::cerr << "Expected the test fixture directory as the sole argument\n";
         return 2;
@@ -460,6 +885,10 @@ int main(int argc, char ** argv) {
     test_config_file();
     test_factor_helpers();
     test_ecm_autoinc();
+#ifndef _WIN32
+    test_gnfs();
+    test_factor_checkpoint();
+#endif
     test_log_parsers_and_polynomial_conversion();
     clean_test_files();
 
