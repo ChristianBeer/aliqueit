@@ -12,7 +12,7 @@ CFLAGS = -O3 -I$(GMP_INCLUDE_DIR)
 
 LIBS = -L$(GMP_LIBRARY_DIR) -lgmp
 
-OBJ = aliqueit.o cfg.o misc.o
+OBJ = main.o aliqueit.o cfg.o misc.o sequence_state.o
 
 
 aliqueit: $(OBJ)

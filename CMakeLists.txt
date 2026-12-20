@@ -23,6 +23,7 @@ add_library(aliqueit_core
     src/aliqueit.cc
     src/cfg.cc
     src/misc.cc
+    src/sequence_state.cc
 )
 target_include_directories(aliqueit_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(aliqueit_core PUBLIC ${GMP_LIBRARY})

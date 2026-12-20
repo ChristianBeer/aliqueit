@@ -38,6 +38,7 @@
 #include "misc.h"
 #include "aliqueit.h"
 #include "aliqueit_cli.h"
+#include "sequence_state.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4244 4800)
@@ -1377,7 +1378,8 @@ void find_previous_factors(const mpz_class & n, vector<mpz_class> & factors) {
 void print_help() {
     cout << "aliqueit " << version << " by Mikael Klasson 2009-2010, http://mklasson.com" << endl
             << "usage: aliqueit [-i <index> <start_value>] [-f <factor>] [-s <start>] [-y] [-e] [-p] [-t] [-u] [-q]" << endl
-            << "                [-d <max_digits>] [-c <max_cofactor>] [-r <add_digits>] [-m <max_ecm_level>] [-b] <seq>" << endl
+            << "                [-d <max_digits>] [-c <max_cofactor>] [-r <add_digits>] [-m <max_ecm_level>] [-b]" << endl
+            << "                [--reset-state-options] <seq>" << endl
             << "  Computes the aliquot sequence starting at <seq>." << endl
             << "  <factor> will be tested against the next sequence value." << endl
             << "    Multiple factors can be given with multiple -f." << endl
@@ -1392,6 +1394,7 @@ void print_help() {
             << "  -b with -c and -d quits after a number meets both limits." << endl
             << "  -r with -c or -d (or both) increases max digit/cofactor by <add_digits> if no driver." << endl
             << "  -m ecm will only run to level <max_ecm_level> where '1'=20-digit factor, '2'=25, etc." << endl
+            << "  --reset-state-options clears saved factoring and stopping options before applying this command line." << endl
             << "  -s submits the iterations <start>+ from <seq>'s elf file to Syd's DB." << endl
             << "    You'll need wget to use -s." << endl
             << "  -t quits after verifying elf file integrity." << endl
@@ -1469,10 +1472,16 @@ int aliqueit_main(int argc, char ** argv) {
     bool both_digits_and_cofactor = false;
     bool exit_only_with_driver = false;
     int no_driver_extra = 0;
+    bool reset_state_options = false;
+    bool given_yafu = false, given_cofactor = false, given_digits = false;
+    bool given_ecm_level = false, given_both = false, given_driver = false;
 
     for (int j = 1; j < argc;) {
         if (argv[j][0] == '-') {
-            if (argv[j][1] == 'e') {
+            if (strcmp(argv[j], "--reset-state-options") == 0) {
+                reset_state_options = true;
+                ++j;
+            } else if (argv[j][1] == 'e') {
                 skip_ecm = true;
                 ++j;
             } else if (argv[j][1] == 'h') {
@@ -1480,6 +1489,7 @@ int aliqueit_main(int argc, char ** argv) {
                 return 1;
             } else if (argv[j][1] == 'y') {
                 use_yafu_factor = true;
+                given_yafu = true;
                 ++j;
             } else if (argv[j][1] == 'p') {
                 set_priority(0);
@@ -1514,7 +1524,10 @@ int aliqueit_main(int argc, char ** argv) {
                     cout << "ERROR: bad/no numbers given after " << argv[j] << endl;
                     return 1;
                 }
-                index = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], index)) {
+                    cout << "ERROR: index out of range: " << argv[j + 1] << endl;
+                    return 1;
+                }
                 n.set_str(argv[j + 2], 10);
                 j += 3;
             } else if (argv[j][1] == 'c') {
@@ -1522,24 +1535,37 @@ int aliqueit_main(int argc, char ** argv) {
                     cout << "ERROR: bad/no numbers given after " << argv[j] << endl;
                     return 1;
                 }
-                max_cofactor = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], max_cofactor)) {
+                    cout << "ERROR: invalid max cofactor: " << argv[j + 1] << endl;
+                    return 1;
+                }
+                given_cofactor = true;
                 j += 2;
             } else if (argv[j][1] == 'd') {
                 if (j + 1 >= argc || !isnumber(argv[j + 1])) {
                     cout << "ERROR: bad/no numbers given after " << argv[j] << endl;
                     return 1;
                 }
-                max_digits = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], max_digits)) {
+                    cout << "ERROR: invalid max digits: " << argv[j + 1] << endl;
+                    return 1;
+                }
+                given_digits = true;
                 j += 2;
             } else if (argv[j][1] == 'm') {
                 if (j + 1 >= argc || !isnumber(argv[j + 1])) {
                     cout << "ERROR: bad/no numbers given after " << argv[j] << endl;
                     return 1;
                 }
-                max_ecm_level = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], max_ecm_level)) {
+                    cout << "ERROR: invalid max ECM level: " << argv[j + 1] << endl;
+                    return 1;
+                }
+                given_ecm_level = true;
                 j += 2;
             } else if (argv[j][1] == 'b') {
                 both_digits_and_cofactor = true;
+                given_both = true;
                 j++;
             } else if (argv[j][1] == 'r') {
                 if (j + 1 >= argc || !isnumber(argv[j + 1])) {
@@ -1547,7 +1573,11 @@ int aliqueit_main(int argc, char ** argv) {
                     return 1;
                 }
                 exit_only_with_driver = true;
-                no_driver_extra = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], no_driver_extra)) {
+                    cout << "ERROR: invalid extra digits: " << argv[j + 1] << endl;
+                    return 1;
+                }
+                given_driver = true;
                 j += 2;
             } else {
                 cout << "ERROR: unknown switch: " << argv[j] << endl;
@@ -1583,6 +1613,28 @@ int aliqueit_main(int argc, char ** argv) {
         check_interrupt();
         return 0; //return OK. Any error will have triggered an exit( 1 ) already
     }
+    const string state_path = cfg.result_file_prefix + seq.get_str() + ".state";
+    sequence_state state;
+    bool state_exists = false;
+    if (!state.load(state_path, state_exists)) return 1;
+    if (reset_state_options) state.options = sequence_options();
+    if (given_yafu) state.options.use_yafu = true;
+    if (given_cofactor) state.options.max_cofactor = max_cofactor;
+    if (given_digits) state.options.max_digits = max_digits;
+    if (given_ecm_level) state.options.max_ecm_level = max_ecm_level;
+    if (given_both) state.options.both_limits = true;
+    if (given_driver) {
+        state.options.require_driver = true;
+        state.options.no_driver_extra = no_driver_extra;
+    }
+    use_yafu_factor = state.options.use_yafu;
+    max_cofactor = state.options.max_cofactor;
+    max_digits = state.options.max_digits;
+    max_ecm_level = state.options.max_ecm_level;
+    both_digits_and_cofactor = state.options.both_limits;
+    exit_only_with_driver = state.options.require_driver;
+    no_driver_extra = exit_only_with_driver ? state.options.no_driver_extra : 0;
+
     if (!initialize_factor_checkpoint(seq)) return 1;
     if (!index && n == 0) {
         n = seq;
@@ -1592,6 +1644,12 @@ int aliqueit_main(int argc, char ** argv) {
         cout << "ERROR: index 0 must have start value == <seq>." << endl;
         return 1;
     }
+
+    if (!state_exists) {
+        state.starting_index = index;
+        state.submission_index = index;
+    }
+    if (!state.save(state_path)) return 1;
 
     precalc_trial_primes();
     precalc_mersenne_primes();

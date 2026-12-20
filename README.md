@@ -69,6 +69,31 @@ Aliqueit process per sequence at a time. On
 Windows, checkpoint paths cannot contain `%` or `!` because the shell can
 expand them.
 
+## Sequence state
+
+Normal sequence runs save a human-editable `key = value` file named
+`<result_file_prefix><sequence>.state`. It records the index where this
+installation first started the sequence and a separate submission index,
+initially set to the same value. For an existing ELF, the starting index is
+the first index resumed with this version; an earlier historical index cannot
+be recovered. Neither index changes on later runs, including runs with `-i`.
+Submission does not yet use or update the submission index.
+
+The options `-y`, `-m`, `-c`, `-d`, `-b`, and `-r` are saved and reused.
+Options supplied on the command line replace their saved values. Use
+`--reset-state-options` to clear all saved options; options supplied in the
+same command then apply and are saved. Other options, including `-e`, `-f`,
+`-q`, and `-p`, are not saved. A saved `-r 0` remains distinct from not
+using `-r`. Numeric limits of zero disable the corresponding limit.
+
+The file accepts blank lines and `#` comments. Unknown keys are preserved with
+a warning; malformed, unreadable, or unwritable state stops the run. State
+is written before factoring using a temporary file and replacement. Existing
+state-file comments and formatting are not preserved when it is rewritten.
+Integrity and termination tests (`-t` and `-u`) do not access state, and
+submission (`-s`) is unchanged. As with checkpoints, run only one Aliqueit
+process per sequence at a time.
+
 ## External factoring programs
 
 * [Most everything, incl. x64 versions](http://gilchrist.ca/jeff/factoring/)

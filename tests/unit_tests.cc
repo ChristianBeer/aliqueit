@@ -15,6 +15,7 @@
 #include "aliqueit.h"
 #include "cfg.h"
 #include "misc.h"
+#include "sequence_state.h"
 
 namespace {
 
@@ -174,6 +175,33 @@ void test_config_file() {
     check(parsed.qs_k == -0.5f, "configuration parser reads signed floating-point values");
     check(parsed.result_file_prefix == "test_", "configuration parser reads string values");
     std::remove("aliqueit.ini");
+}
+
+void test_sequence_state() {
+    const std::string path = "unit_sequence.state";
+    sequence_state state;
+    state.starting_index = 12;
+    state.submission_index = 12;
+    state.options.max_digits = 80;
+    state.unknown_attributes["future"] = "value=other";
+    check(state.save(path), "save sequence state");
+#ifndef _WIN32
+    struct stat mode_info;
+    check(chmod(path.c_str(), 0600) == 0 && state.save(path) &&
+            stat(path.c_str(), &mode_info) == 0 && (mode_info.st_mode & 0777) == 0600,
+            "replacing state preserves file permissions");
+#endif
+    sequence_state loaded;
+    bool exists = false;
+    check(loaded.load(path, exists) && exists && loaded.starting_index == 12 &&
+            loaded.submission_index == 12 && loaded.options.max_digits == 80 &&
+            loaded.unknown_attributes["future"] == "value=other",
+            "load sequence state and preserve unknown attributes");
+    check(write_file(path, "starting_index = 2\nsubmission_index = 2\nmax_digits = 999999999999999999999999\n") &&
+            !loaded.load(path, exists), "reject out-of-range state values");
+    check(write_file(path, "starting_index = 2\nstarting_index = 3\nsubmission_index = 2\n") &&
+            !loaded.load(path, exists), "reject duplicate state attributes");
+    std::remove(path.c_str());
 }
 
 void test_factor_helpers() {
@@ -535,6 +563,123 @@ int run_checkpoint_cli(const std::string& executable, const std::string& index,
     return WEXITSTATUS(status);
 }
 
+int run_state_cli(const std::string& executable, const std::vector<std::string>& arguments) {
+    std::cout.flush();
+    std::cerr.flush();
+    pid_t child = fork();
+    if (child == -1) return -1;
+    if (child == 0) {
+        if (!freopen("state_output.txt", "w", stdout) ||
+                dup2(fileno(stdout), fileno(stderr)) == -1) _exit(127);
+        std::vector<char *> args;
+        args.push_back(const_cast<char *>(executable.c_str()));
+        for (size_t i = 0; i < arguments.size(); ++i)
+            args.push_back(const_cast<char *>(arguments[i].c_str()));
+        args.push_back(NULL);
+        execv(executable.c_str(), &args[0]);
+        _exit(127);
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+void test_state_cli() {
+    char original[PATH_MAX];
+    char test_path[PATH_MAX];
+    char temporary[] = "unit_state_XXXXXX";
+    if (!getcwd(original, sizeof(original)) || !realpath(test_executable.c_str(), test_path) ||
+            !mkdtemp(temporary)) {
+        check(false, "create state test directory");
+        return;
+    }
+    std::string executable = test_path;
+    executable = executable.substr(0, executable.find_last_of('/')) + "/aliqueit";
+    if (chdir(temporary) != 0) {
+        check(false, "enter state test directory");
+        rmdir(temporary);
+        return;
+    }
+    check(write_file("aliqueit.ini", "result_file_prefix = unit_\ndetect_merge = false\n"),
+            "create state CLI configuration");
+    const char *first[] = {"-i", "10", "1", "-y", "-m", "3", "-c", "4", "-d", "5",
+            "-b", "-r", "0", "-e", "-q", "6"};
+    check(run_state_cli(executable, std::vector<std::string>(first, first + sizeof(first) / sizeof(first[0]))) == 0,
+            "create state with command-line options");
+    std::string text = read_file("unit_6.state");
+    check(text.find("starting_index = 10\n") != std::string::npos &&
+            text.find("submission_index = 10\n") != std::string::npos &&
+            text.find("use_yafu = true\n") != std::string::npos &&
+            text.find("max_ecm_level = 3\n") != std::string::npos &&
+            text.find("max_cofactor = 4\n") != std::string::npos &&
+            text.find("max_digits = 5\n") != std::string::npos &&
+            text.find("both_limits = true\n") != std::string::npos &&
+            text.find("require_driver = true\n") != std::string::npos &&
+            text.find("no_driver_extra = 0\n") != std::string::npos,
+            "state records starting index and all persistent options");
+    check(write_file("unit_6.state", text + "future_attribute = retained\n"),
+            "add unknown state attribute");
+    const char *override_args[] = {"-i", "11", "1", "-d", "2", "6"};
+    check(run_state_cli(executable, std::vector<std::string>(override_args, override_args + 6)) == 0,
+            "resume with an option override");
+    text = read_file("unit_6.state");
+    check(text.find("starting_index = 10\n") != std::string::npos &&
+            text.find("submission_index = 10\n") != std::string::npos &&
+            text.find("max_digits = 2\n") != std::string::npos &&
+            text.find("max_ecm_level = 3\n") != std::string::npos &&
+            text.find("future_attribute = retained\n") != std::string::npos &&
+            read_file("state_output.txt").find("WARNING: unknown state attribute") != std::string::npos,
+            "override persists while original index and unknown attributes survive");
+    const char *reset_args[] = {"-i", "12", "1", "--reset-state-options", "-d", "1", "6"};
+    check(run_state_cli(executable, std::vector<std::string>(reset_args, reset_args + 7)) == 0,
+            "reset saved options and supply a new option");
+    text = read_file("unit_6.state");
+    check(text.find("use_yafu = false\n") != std::string::npos &&
+            text.find("max_ecm_level = 0\n") != std::string::npos &&
+            text.find("max_cofactor = 0\n") != std::string::npos &&
+            text.find("max_digits = 1\n") != std::string::npos &&
+            text.find("both_limits = false\n") != std::string::npos &&
+            text.find("require_driver = false\n") != std::string::npos &&
+            text.find("starting_index = 10\n") != std::string::npos,
+            "reset clears saved options before applying explicit overrides");
+    const char *resume_args[] = {"-i", "13", "12", "-q", "6"};
+    check(run_state_cli(executable, std::vector<std::string>(resume_args, resume_args + 5)) == 0 &&
+            read_file("state_output.txt").find("Max digits reached") != std::string::npos,
+            "saved stopping limit affects a subsequent run");
+    check(write_file("unit_2.elf", "0 .\t 2 = 2\n"), "create existing sequence");
+    const char *resume_elf[] = {"2"};
+    check(run_state_cli(executable, std::vector<std::string>(resume_elf, resume_elf + 1)) == 0 &&
+            read_file("unit_2.state").find("starting_index = 1\nsubmission_index = 1\n") != std::string::npos,
+            "first observed starting index comes from ELF resume");
+    check(write_file("unit_2.state", "invalid state\n"), "create invalid state fixture");
+    const char *verify[] = {"-t", "2"};
+    const char *terminate[] = {"-u", "2"};
+    check(run_state_cli(executable, std::vector<std::string>(verify, verify + 2)) == 0 &&
+            run_state_cli(executable, std::vector<std::string>(terminate, terminate + 2)) == 0 &&
+            read_file("unit_2.state") == "invalid state\n",
+            "verification and termination tests do not access state");
+    const char *submit[] = {"-s", "0", "2"};
+    check(write_file("unit_2.elf", "") &&
+            run_state_cli(executable, std::vector<std::string>(submit, submit + 3)) == 0 &&
+            read_file("unit_2.state") == "invalid state\n",
+            "submission continues without accessing state");
+    check(run_state_cli(executable, std::vector<std::string>(resume_elf, resume_elf + 1)) != 0 &&
+            read_file("unit_2.state") == "invalid state\n",
+            "invalid state stops a normal run without overwriting it");
+    check(ensure_directory("unit_3.state"), "create unwritable state path fixture");
+    const char *unwritable[] = {"-i", "1", "1", "3"};
+    check(run_state_cli(executable, std::vector<std::string>(unwritable, unwritable + 4)) != 0 &&
+            read_file("state_output.txt").find("ERROR: state file") != std::string::npos,
+            "unwritable state stops a normal run");
+    rmdir("unit_3.state");
+    const char *files[] = {"aliqueit.ini", "aliqueit.log", "state_output.txt",
+            "unit_6.ckp", "unit_6.elf", "unit_6.state",
+            "unit_2.ckp", "unit_2.elf", "unit_2.state"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) std::remove(files[i]);
+    chdir(original);
+    check(rmdir(temporary) == 0, "remove state test directory");
+}
+
 void test_factor_checkpoint() {
     char original[PATH_MAX];
     char test_path[PATH_MAX];
@@ -631,11 +776,14 @@ void test_factor_checkpoint() {
             "CADO factors are checkpointed before its workdir is removed");
     std::remove(("unit_" + cado_input + ".ckp").c_str());
     std::remove(("unit_" + cado_input + ".elf").c_str());
+    std::remove(("unit_" + cado_input + ".state").c_str());
 
     const char *files[] = {"aliqueit.ini", "aliqueit.log", "checkpoint_output.txt",
             "unit_8051.ckp", "unit_8051.elf", "unit_9999.ckp", "unit_9999.elf", "unit_9998.ckp", "unit_9998.elf", "unit_9997.ckp", "unit_9995.ckp", "unit_9995.elf",
             "unit_7777.ckp", "unit_7777.elf", "unit_8383.ckp", "unit_8383.elf",
-            "unit 'prefix_7776.ckp", "unit 'prefix_7776.elf"};
+            "unit 'prefix_7776.ckp", "unit 'prefix_7776.elf",
+            "unit_8051.state", "unit_9999.state", "unit_9998.state", "unit_9995.state",
+            "unit_7777.state", "unit_8383.state", "unit 'prefix_7776.state"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) std::remove(files[i]);
     chdir(original);
     check(rmdir(temporary) == 0, "remove checkpoint test directory");
@@ -883,11 +1031,13 @@ int main(int argc, char ** argv) {
     test_misc_file_helpers();
     test_config_defaults();
     test_config_file();
+    test_sequence_state();
     test_factor_helpers();
     test_ecm_autoinc();
 #ifndef _WIN32
     test_gnfs();
     test_factor_checkpoint();
+    test_state_cli();
 #endif
     test_log_parsers_and_polynomial_conversion();
     clean_test_files();
