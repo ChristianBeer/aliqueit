@@ -571,6 +571,10 @@ int run_state_cli(const std::string& executable, const std::vector<std::string>&
     if (child == 0) {
         if (!freopen("state_output.txt", "w", stdout) ||
                 dup2(fileno(stdout), fileno(stderr)) == -1) _exit(127);
+        setenv("HTTPS_PROXY", "http://127.0.0.1:1", 1);
+        setenv("https_proxy", "http://127.0.0.1:1", 1);
+        setenv("NO_PROXY", "", 1);
+        setenv("no_proxy", "", 1);
         std::vector<char *> args;
         args.push_back(const_cast<char *>(executable.c_str()));
         for (size_t i = 0; i < arguments.size(); ++i)
@@ -652,17 +656,33 @@ void test_state_cli() {
             read_file("unit_2.state").find("starting_index = 1\nsubmission_index = 1\n") != std::string::npos,
             "first observed starting index comes from ELF resume");
     check(write_file("unit_2.state", "invalid state\n"), "create invalid state fixture");
+    check(write_file("aliqueit.ini", "result_file_prefix = unit_\ndetect_merge = false\n"
+            "factordb_import = true\nfactordb_lookup = true\nfactordb_report = true\n"),
+            "enable FactorDB for mode tests");
     const char *verify[] = {"-t", "2"};
     const char *terminate[] = {"-u", "2"};
     check(run_state_cli(executable, std::vector<std::string>(verify, verify + 2)) == 0 &&
             run_state_cli(executable, std::vector<std::string>(terminate, terminate + 2)) == 0 &&
             read_file("unit_2.state") == "invalid state\n",
-            "verification and termination tests do not access state");
+            "verification and termination tests do not access state or FactorDB");
+    const char *explicit_start[] = {"-i", "1", "1", "17"};
+    check(run_state_cli(executable, std::vector<std::string>(explicit_start, explicit_start + 4)) == 0 &&
+            read_file("state_output.txt").find("FactorDB import failed") == std::string::npos,
+            "explicit starting index bypasses FactorDB import");
+    check(write_file("aliqueit.ini", "result_file_prefix = unit_\ndetect_merge = false\n"
+            "factordb_import = true\n") &&
+            write_file("unit_12.elf", "0 .\t 12 = 2^2 * 3\n1 .\t 16 = 2^2\n"),
+            "create imported partial ELF fixture");
+    const char *resume_import[] = {"-q", "12"};
+    check(run_state_cli(executable, std::vector<std::string>(resume_import, resume_import + 2)) == 0 &&
+            read_file("unit_12.elf") == "0 .\t 12 = 2^2 * 3\n1 .\t 16 = 2^4\n" &&
+            read_file("unit_12.state").find("starting_index = 1\n") != std::string::npos,
+            "existing imported ELF resumes from its incomplete term");
     const char *submit[] = {"-s", "0", "2"};
     check(write_file("unit_2.elf", "") &&
-            run_state_cli(executable, std::vector<std::string>(submit, submit + 3)) == 0 &&
+            run_state_cli(executable, std::vector<std::string>(submit, submit + 3)) != 0 &&
             read_file("unit_2.state") == "invalid state\n",
-            "submission continues without accessing state");
+            "submission rejects an empty ELF without modifying state");
     check(run_state_cli(executable, std::vector<std::string>(resume_elf, resume_elf + 1)) != 0 &&
             read_file("unit_2.state") == "invalid state\n",
             "invalid state stops a normal run without overwriting it");
@@ -674,7 +694,9 @@ void test_state_cli() {
     rmdir("unit_3.state");
     const char *files[] = {"aliqueit.ini", "aliqueit.log", "state_output.txt",
             "unit_6.ckp", "unit_6.elf", "unit_6.state",
-            "unit_2.ckp", "unit_2.elf", "unit_2.state"};
+            "unit_2.ckp", "unit_2.elf", "unit_2.state",
+            "unit_12.ckp", "unit_12.elf", "unit_12.state",
+            "unit_17.ckp", "unit_17.state"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) std::remove(files[i]);
     chdir(original);
     check(rmdir(temporary) == 0, "remove state test directory");

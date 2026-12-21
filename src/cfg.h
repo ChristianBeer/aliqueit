@@ -11,6 +11,11 @@ public:
     bool detect_merge;
     bool stop_on_failure;
     bool verify_terminations;
+    bool factordb_import;
+    bool factordb_lookup;
+    bool factordb_report;
+    unsigned int factordb_sequence_view_digits;
+    string factordb_token;
     unsigned int trial_cutoff;
     unsigned int gnfs_cutoff;
     bool prefer_yafu;
@@ -31,6 +36,7 @@ public:
     string log_file;
     bool save_log;
     string ecm_tempfile;
+    string cado_tempfile;
 
     string ecm_depth;
     unsigned int big_ecm_cutoff;

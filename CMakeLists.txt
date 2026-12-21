@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 3.13)
 project(aliqueit)
 
 include(CTest)
@@ -12,6 +12,7 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${PROJECT_SOURCE_DIR}/modules")
 set(CMAKE_PREFIX_PATH ${PROJECT_SOURCE_DIR}/3rdParty)
 
 find_package(GMP REQUIRED)
+find_package(CURL REQUIRED)
 message(STATUS "GMP library found.")
 message(STATUS "GMP include dir is: ${GMP_INCLUDE_DIR}")
 message(STATUS "GMP library is: ${GMP_LIBRARY}")
@@ -24,9 +25,12 @@ add_library(aliqueit_core
     src/cfg.cc
     src/misc.cc
     src/sequence_state.cc
+    src/factordb.cc
 )
-target_include_directories(aliqueit_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(aliqueit_core PUBLIC ${GMP_LIBRARY})
+target_compile_features(aliqueit_core PUBLIC cxx_std_11)
+target_include_directories(aliqueit_core PUBLIC "${PROJECT_SOURCE_DIR}/src"
+    PRIVATE "${PROJECT_SOURCE_DIR}/third_party")
+target_link_libraries(aliqueit_core PUBLIC ${GMP_LIBRARY} CURL::libcurl)
 
 add_executable(aliqueit src/main.cc)
 target_link_libraries(aliqueit aliqueit_core)
@@ -43,6 +47,17 @@ if(BUILD_TESTING)
     set_tests_properties(aliqueit_unit_tests PROPERTIES
         LABELS "unit"
         WORKING_DIRECTORY "${ALIQUEIT_TEST_WORK_DIR}"
+    )
+    add_executable(aliqueit_factordb_tests tests/factordb_tests.cc)
+    target_include_directories(aliqueit_factordb_tests PRIVATE "${PROJECT_SOURCE_DIR}/third_party")
+    target_link_libraries(aliqueit_factordb_tests aliqueit_core)
+    set(ALIQUEIT_FACTORDB_TEST_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/factordb_test_work")
+    file(MAKE_DIRECTORY "${ALIQUEIT_FACTORDB_TEST_WORK_DIR}")
+    add_test(NAME aliqueit_factordb_tests COMMAND aliqueit_factordb_tests)
+    set_tests_properties(aliqueit_factordb_tests PROPERTIES
+        LABELS "unit"
+        TIMEOUT 20
+        WORKING_DIRECTORY "${ALIQUEIT_FACTORDB_TEST_WORK_DIR}"
     )
     if(ALIQUEIT_INTERRUPT_TESTS)
         if(CMAKE_VERSION VERSION_LESS 3.12)

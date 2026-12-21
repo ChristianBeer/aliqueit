@@ -39,6 +39,7 @@
 #include "aliqueit.h"
 #include "aliqueit_cli.h"
 #include "sequence_state.h"
+#include "factordb.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4244 4800)
@@ -957,7 +958,11 @@ int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
         command = cfg.cadonfs_cmd + " " + input_number + " workdir=" + quote_path(dir);
     }
     if (!num_found) {
+        // Redirect CADO-NFS output to temp file to avoid cluttering aliqueit.log
+        command = command + " > " + quote_path(cfg.cado_tempfile) + " 2>&1";
+
         int command_status = run_command(command);
+
         if (command_status != 0) {
             log_and_print("ERROR: CADO-NFS failed for " + input_number + "\n");
         }
@@ -988,6 +993,8 @@ int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
         for (size_t i = initial_factor_count; i < new_factors.size(); ++i)
             checkpoint_factor(new_factors[i]);
         check_interrupt();
+        // Clean up CADO-NFS temp file
+        delete_file(cfg.cado_tempfile);
         if (!remove_directory_tree(dir)) {
             log_and_print("WARNING: CADO-NFS working directory was not completely removed: " + dir + "\n");
         }
@@ -1046,7 +1053,9 @@ void add_factors(mpz_class & n, vector<pair<mpz_class, int> > & factors, vector<
 //factors <n> and returns its prime components (with exponents) in <factors>.
 //vector<pair<p_i,x_i> >, n = product(p_i^x_i)
 
-bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_class> & new_factors, bool clear_factors, int max_cofactor, int max_ecm_level) {
+bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_class> & new_factors,
+        bool clear_factors, int max_cofactor, int max_ecm_level, const factordb_lookup_context *fdb) {
+    const mpz_class original = n;
     if (clear_factors) {
         // copy old factors and try them on new n, maybe we are lucky
         if (factors.size()) {
@@ -1087,6 +1096,19 @@ bool factor(mpz_class n, vector<pair<mpz_class, int> > & factors, vector<mpz_cla
     }
     if (trial_success) {
         log_cofactor(n);
+    }
+
+    if (fdb && n != 1 && !mpz_probab_prime_p(n.get_mpz_t(), 25)) {
+        vector<mpz_class> remote_factors;
+        string error;
+        bool looked_up = fdb->client->lookup(fdb->sequence, fdb->index, original, n,
+                fdb->sequence_view_digits, remote_factors, error);
+        check_interrupt();
+        if (looked_up) {
+            add_factors(n, factors, remote_factors);
+        } else {
+            cerr << "WARNING: FactorDB lookup failed: " << error << endl;
+        }
     }
 
     if (use_yafu_factor) {
@@ -1310,14 +1332,19 @@ void parse_elf(mpz_class & seq, int & index, mpz_class & n, mpz_class & last_n, 
 
 //output a result line to elf file
 
-void save_result(mpz_class & sequence, string s) {
+bool save_result(mpz_class & sequence, string s) {
     ofstream f(get_elf_name(sequence).c_str(), ios::app);
     if (!f.is_open()) {
         cout << "ERROR: couldn't open elf file for writing!" << endl;
-        return;
+        return false;
     }
     f << s;
     f.close();
+    if (!f) {
+        cout << "ERROR: couldn't write elf file!" << endl;
+        return false;
+    }
+    return true;
 }
 
 //Uses sequence checkpoints first, then scans the last 100KB of the log.
@@ -1395,58 +1422,9 @@ void print_help() {
             << "  -r with -c or -d (or both) increases max digit/cofactor by <add_digits> if no driver." << endl
             << "  -m ecm will only run to level <max_ecm_level> where '1'=20-digit factor, '2'=25, etc." << endl
             << "  --reset-state-options clears saved factoring and stopping options before applying this command line." << endl
-            << "  -s submits the iterations <start>+ from <seq>'s elf file to Syd's DB." << endl
-            << "    You'll need wget to use -s." << endl
+            << "  -s submits iterations <start>+ to FactorDB; 0 resumes from saved state." << endl
             << "  -t quits after verifying elf file integrity." << endl
             << "  -u verifies elf file integrity but also checks for termination (overrides verify_terminations from config file)." << endl;
-}
-
-//submits the elf file belonging to sequence <seq> to Syd's DB.
-//only sequence iterations >= <from_iteration> are sent.
-
-bool submit_elf(mpz_class & seq, int from_iteration) {
-    ifstream f(get_elf_name(seq).c_str());
-    if (!f.is_open()) {
-        cout << "ERROR: couldn't open elf file: " << get_elf_name(seq) << endl;
-        return false;
-    }
-    string line;
-    string post_data = "report=true&msub=";
-    //string post_data = "report=true&background=on&msub=";
-    int sent_lines = 0;
-    while (getline(f, line)) {
-        if (atoi(line.c_str()) >= from_iteration) {
-            post_data += urlencode(line + "\n");
-            ++sent_lines;
-        }
-    }
-    f.close();
-
-    if (!sent_lines) {
-        cout << "WARNING: no lines to send." << endl;
-        return false;
-    }
-
-    string post_file = "aliqueit_tmp_post_" + seq.get_str();
-    string tmp_file = "aliqueit_tmp_wget_" + seq.get_str();
-    ofstream fo(post_file.c_str());
-    fo << post_data;
-    fo.close();
-    cout << "Sending " << sent_lines << " lines..." << endl;
-    run_command("wget --cache=off --output-document=" + tmp_file + " --post-file=" + post_file + " http://factordb.com/report.php");
-    delete_file(post_file);
-
-    f.clear();
-    f.open(tmp_file.c_str());
-    while (getline(f, line)) {
-        size_t o = line.find("Found ");
-        if (o != line.npos) {
-            cout << "DB reports " << atoi(line.substr(o + 6).c_str()) << " new factors." << endl;
-        }
-    }
-    f.close();
-    delete_file(tmp_file);
-    return true;
 }
 
 int aliqueit_main(int argc, char ** argv) {
@@ -1475,6 +1453,7 @@ int aliqueit_main(int argc, char ** argv) {
     bool reset_state_options = false;
     bool given_yafu = false, given_cofactor = false, given_digits = false;
     bool given_ecm_level = false, given_both = false, given_driver = false;
+    bool given_start = false;
 
     for (int j = 1; j < argc;) {
         if (argv[j][0] == '-') {
@@ -1510,7 +1489,10 @@ int aliqueit_main(int argc, char ** argv) {
                     cout << "ERROR: bad/no number given after " << argv[j] << endl;
                     return 1;
                 }
-                submit_start = atoi(argv[j + 1]);
+                if (!parse_state_integer(argv[j + 1], submit_start)) {
+                    cout << "ERROR: invalid submission index: " << argv[j + 1] << endl;
+                    return 1;
+                }
                 j += 2;
             } else if (argv[j][1] == 'f') {
                 if (j + 1 >= argc || !isnumber(argv[j + 1])) {
@@ -1529,6 +1511,7 @@ int aliqueit_main(int argc, char ** argv) {
                     return 1;
                 }
                 n.set_str(argv[j + 2], 10);
+                given_start = true;
                 j += 3;
             } else if (argv[j][1] == 'c') {
                 if (j + 1 >= argc || !isnumber(argv[j + 1])) {
@@ -1592,8 +1575,21 @@ int aliqueit_main(int argc, char ** argv) {
         cout << "ERROR: no <seq> specified." << endl;
         return 1;
     }
+#ifdef _WIN32
+    factordb_client fdb(cfg.factordb_token, version);
+#else
+    factordb_client fdb(cfg.factordb_token, version, factordb_transport(),
+            []() { return interrupt_requested != 0; });
+#endif
+    const string state_path = cfg.result_file_prefix + seq.get_str() + ".state";
     if (submit) {
-        submit_elf(seq, submit_start);
+        string error;
+        bool submitted = factordb_submit_elf(fdb, get_elf_name(seq), state_path, submit_start, error);
+        check_interrupt();
+        if (!submitted) {
+            cerr << "ERROR: FactorDB submission failed: " << error << endl;
+            return 1;
+        }
         return 0;
     }
     if (index && n == 0) {
@@ -1613,7 +1609,6 @@ int aliqueit_main(int argc, char ** argv) {
         check_interrupt();
         return 0; //return OK. Any error will have triggered an exit( 1 ) already
     }
-    const string state_path = cfg.result_file_prefix + seq.get_str() + ".state";
     sequence_state state;
     bool state_exists = false;
     if (!state.load(state_path, state_exists)) return 1;
@@ -1635,6 +1630,23 @@ int aliqueit_main(int argc, char ** argv) {
     exit_only_with_driver = state.options.require_driver;
     no_driver_extra = exit_only_with_driver ? state.options.no_driver_extra : 0;
 
+    if (cfg.factordb_import && !given_start) {
+        const string elf_path = get_elf_name(seq);
+        struct stat info;
+        if (stat(elf_path.c_str(), &info) != 0) {
+            if (errno != ENOENT) {
+                cerr << "ERROR: cannot inspect ELF file: " << strerror(errno) << endl;
+                return 1;
+            }
+            string error;
+            bool imported = fdb.import_sequence(seq, elf_path, error);
+            check_interrupt();
+            if (!imported) {
+                cerr << "ERROR: FactorDB import failed: " << error << endl;
+                return 1;
+            }
+        }
+    }
     if (!initialize_factor_checkpoint(seq)) return 1;
     if (!index && n == 0) {
         n = seq;
@@ -1803,7 +1815,9 @@ int aliqueit_main(int argc, char ** argv) {
         log_msg("*** found_driver =  " + (string)(found_driver?"true":"false") + " driver = " + driver +"\n");
         log_msg("*** curr_max_cofactor =  " + tostring(curr_max_cofactor) + " max_cofactor = " + tostring(max_cofactor) +"\n");
         // factor the current index and save the return value
-        bool res_factor = factor(n, factors, external_factors, true, curr_max_cofactor, max_ecm_level);
+        factordb_lookup_context lookup = {&fdb, seq, index, cfg.factordb_sequence_view_digits};
+        bool res_factor = factor(n, factors, external_factors, true, curr_max_cofactor, max_ecm_level,
+                cfg.factordb_lookup ? &lookup : NULL);
 
         check_interrupt();
         merge_factors(factors);
@@ -1817,8 +1831,15 @@ int aliqueit_main(int argc, char ** argv) {
         }
         string msg3 = " : " + driver;
         check_interrupt();
-        save_result(seq, msg1 + msg2 + "\n");
+        if (!save_result(seq, msg1 + msg2 + "\n")) return 1;
         check_interrupt();
+        if (cfg.factordb_report) {
+            string error;
+            bool submitted = factordb_submit_elf(fdb, get_elf_name(seq), state_path, 0, error);
+            check_interrupt();
+            if (!submitted)
+                cerr << "WARNING: FactorDB submission failed: " << error << endl;
+        }
         msg1.replace(msg1.find('\t'),1,6-floor(log10((index == 0 ? 1 : index)) + 1),' ');
         cout << msg1 << (factors.size() == 1 && factors[0].second == 1 ? "prp" : "c") << n.get_str().size() << " = " << msg2 << msg3 << endl;
 
