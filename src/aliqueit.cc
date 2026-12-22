@@ -493,16 +493,16 @@ float get_ecm_level(unsigned int input_digits) {
 
 int run_ecm_big(string input_number, vector<mpz_class> & new_factors, int max_ecm_level) {
     int ecm_settings[][3] = {
-        { 20, 11000, 74},
-        { 25, 50000, 214},
-        { 30, 250000, 430},
-        { 35, 1000000, 904},
-        { 40, 3000000, 2350},
-        { 45, 11000000, 4480},
-        { 50, 43000000, 7553},
-        { 55, 110000000, 17769},
-        { 60, 260000000, 42017},
-        { 65, 850000000, 69408}, //quick, someone find a way for this to be useful!
+        { 20, 24400, 41},
+        { 25, 77000, 119},
+        { 30, 445000, 339},
+        { 35, 1305000, 818},
+        { 40, 4580000, 1507},
+        { 45, 22020000, 1826},
+        { 50, 46920000, 8177},
+        { 55, 153320000, 12017},
+        { 60, 496040000, 17798},
+        { 65, 1328410000, 49784}, //quick, someone find a way for this to be useful!
     };
     float max_factor_size = get_ecm_level((unsigned int) input_number.size());
 
@@ -599,7 +599,7 @@ int run_ecm_autoinc(string input_number, vector<mpz_class> & new_factors, bool l
     log_msg(msg + "\n");
     cout << msg << "                 \r" << flush;
 
-    double cur_B1 = 1.0;
+    double cur_B1 = 1000.0;
     for (size_t curve = 0; loop_forever || curve < curves; ++curve) {
         string b1 = tostring(static_cast<unsigned long long>(cur_B1));
         run_command("echo " + input_number + " | " + cfg.ecm_cmd + " -one -c 1 " + b1 + " >> " + cfg.ecm_tempfile);
