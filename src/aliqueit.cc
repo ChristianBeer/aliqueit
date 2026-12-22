@@ -715,7 +715,7 @@ int run_yafu_siqs(string input_number, vector<mpz_class> & new_factors) {
     }
 
     log_msg("\n", false);
-    log_msg("c" + tostring(input_number.size()) + ": running qs (yafu)...\n");
+    log_and_print("c" + tostring(input_number.size()) + ": running qs (yafu)...\n");
 
     run_command(cfg.yafu_cmd + " \"siqs(" + input_number + ")\"" + hide_output);
 
@@ -738,7 +738,7 @@ int run_yafu_factor(string input_number, vector<mpz_class> & new_factors, bool n
     }
 
     log_msg("\n", false);
-    log_msg("c" + tostring(input_number.size()) + ": running factor (yafu)...\n");
+    log_and_print("c" + tostring(input_number.size()) + ": running factor (yafu)...\n");
 
     string pretest_arg = pretest_only ? " -pretest " : "";
     string noecm_arg = no_ecm ? " -noecm " : "";
@@ -765,7 +765,7 @@ int run_msieve(string input_number, vector<mpz_class> & new_factors) {
     }
 
     log_msg("\n", false);
-    log_msg("c" + tostring(input_number.size()) + ": running qs (msieve)...\n");
+    log_and_print("c" + tostring(input_number.size()) + ": running qs (msieve)...\n");
 
     run_command(cfg.msieve_cmd + " " + input_number + hide_output);
     int num_found = find_log_factors("msieve.log", input_number, "factor:", "factor:", new_factors);
@@ -919,7 +919,7 @@ void checkpoint_factor(const mpz_class &factor) {
 
 int run_gnfs(string input_number, vector<mpz_class> & new_factors) {
     log_msg("\n", false);
-    log_msg("c" + tostring(input_number.size()) + ": running gnfs (CADO)...\n");
+    log_and_print("c" + tostring(input_number.size()) + ": running gnfs (CADO)...\n");
     if (input_number.empty() || !isnumber(input_number)) {
         log_and_print("ERROR: invalid GNFS input number\n");
         return 0;
