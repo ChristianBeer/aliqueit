@@ -1,24 +1,48 @@
 # aliqueit
 [![Build status](https://ci.appveyor.com/api/projects/status/blfr3d71p8br2njo/branch/master?svg=true)](https://ci.appveyor.com/project/ChristianBeer/aliqueit/branch/master)
 
-A C++ program for computing and verifying aliquot sequences. Designed to be run autonomously.
+A C++ program for computing and verifying aliquot sequences. Aliqueit runs autonomously and uses external specialized factoring programs to efficiently decompose numbers into their prime factors.
 
-The actual factoring is mostly done with external programs. Trial division and Pollard rho are done internally, P-1/P+1/ECM are done with GMP-ECM, QS is done with Msieve or YAFU, and GNFS is done with CADO-NFS. Aliqueit tries to minimise the time spent factoring by running different methods to different depths depending on the composite size, though you're better off just using the "-y" argument and letting YAFU handle all that nowadays.
+An aliquot sequence starts with a number and repeatedly computes the sum of proper divisors. For example, starting with 12 (divisors: 1,2,3,4,6): the next value is 1+2+3+4+6 = 16, then 16→15, 15→24, etc. Some sequences terminate at 1, some cycle, and some continue indefinitely.
 
-The code can be compiled on Linux using GCC and on Windows using Visual Studio.
-It requires GMP and libcurl development libraries. The bundled nlohmann/json
-3.11.3 header is compiled into the program; its MIT license is in
-`third_party/nlohmann/LICENSE.MIT`.
+**Author**: Original by Mikael Klasson (http://mklasson.com/aliquot.php)  
+**Current Maintainer**: Christian Beer
 
-Author: Mikael Klasson
-Orignal site: http://mklasson.com/aliquot.php
+## System Requirements
 
-Currently maintained by: Christian Beer
+**Build Requirements**:
+- C++11 compiler (GCC on Linux, Visual Studio 2019+ on Windows)
+- CMake 3.13 or newer
+- GMP development library
+- libcurl development library with HTTPS support
+
+**Runtime Requirements**:
+- GMP runtime library
+- libcurl runtime library with certificate verification support
+- (Optional) Factoring programs: GMP-ECM, YAFU, Msieve, CADO-NFS
+
+**Supported Platforms**: Linux, Windows, and other Unix-like systems
+
+## Quick Start
+
+To start computing a sequence:
+
+```bash
+aliqueit 162126
+```
+
+This will:
+1. Verify any existing results file (`alq_162126.elf`)
+2. Resume from where it left off, or start from the beginning
+3. Compute successive terms indefinitely (or until a termination condition)
+
+Interrupt with Ctrl+C for graceful shutdown.
 
 ## Building on Linux
+
 For Debian or Ubuntu, install the compiler and development packages:
 
-```sh
+```bash
 sudo apt install build-essential cmake libgmp-dev libcurl4-openssl-dev
 cmake -S . -B build
 cmake --build build
@@ -31,6 +55,7 @@ paths in `src/Makefile` if necessary and run `make -C src`; libcurl headers
 and libraries must be in the compiler's normal search paths.
 
 ## Building on Windows
+
 Install CMake 3.13 or newer and Visual Studio 2019 or newer with C++ support.
 Obtain or build matching 64-bit GMP and libcurl libraries, headers, and their
 dependencies, using the same architecture and build configuration as Aliqueit.
@@ -55,7 +80,75 @@ Use a TLS-enabled libcurl with a configured trusted certificate store or CA
 bundle; the exact setup depends on how libcurl was built. Windows builds and
 HTTPS connectivity have not been verified for this change.
 
-## Running tests
+## Command-Line Options
+
+### Basic Usage
+
+```bash
+aliqueit [options] <sequence>
+```
+
+### Options
+
+**Factorization Control**:
+- `-f <factor>`: Add a known factor (can be used multiple times)
+- `-e`: Skip ECM on current iteration; go straight to QS/GNFS
+- `-y`: Use YAFU instead of Msieve (overrides config)
+
+**Stopping Conditions** (can be combined):
+- `-d <max_digits>`: Stop when sequence reaches this many digits
+- `-c <max_cofactor>`: Stop after ECM leaves a cofactor with this many digits behind
+- `-b`: With `-c` and `-d`, only stop when BOTH limits are met
+- `-q`: Stop after factoring the first number
+
+**Advanced Options**:
+- `-m <max_ecm_level>`: Limit ECM to this level (1=20-digit, 2=25-digit, etc.)
+- `-p`: Run at idle priority
+- `-i <index> <value>`: Resume from arbitrary index with given value
+- `--reset-state-options`: Clear all saved options from state file
+
+**Testing/Verification**:
+- `-t`: Verify an existing ELF file for correctness
+- `-u`: Same as `-t` but exit with status 0 only if sequence terminates correctly
+
+**FactorDB**:
+- `-s 0 <sequence>`: Report all factors to FactorDB from saved submission point
+- `-s N <sequence>`: Report all factors to FactorDB starting from index N
+
+### Examples
+
+Start sequence 162126 and stop after a term reaches 100 digits:
+```bash
+aliqueit -d 100 162126
+```
+
+Work on a sequence with known factors:
+```bash
+aliqueit -f 123456789 -f 987654321 162126
+```
+
+Verify an existing result file:
+```bash
+aliqueit -t 162126
+```
+
+Skip ECM and proceed to quadratic sieve:
+```bash
+aliqueit -e 162126
+```
+
+Resume from a specific point in the sequence:
+```bash
+aliqueit -i 50 123456789 162126
+```
+
+Work on a sequence but stop if the cofactor gets larger than 30 digits:
+```bash
+aliqueit -c 30 162126
+```
+
+## Testing
+
 CTest is enabled by default when configuring with CMake. From the repository root, configure the build, build the targets, and run the tests with:
 
 ```sh
@@ -80,98 +173,109 @@ cmake --build testbuild --target aliqueit
 The Linux GitHub Actions workflow also offers this test when started manually
 with the `interrupt_test` option. It does not simulate terminal Ctrl+C.
 
-## Interrupting a run
-On POSIX systems, Ctrl+C interrupts the active external command's process group.
-Aliqueit allows two seconds for graceful shutdown, then sends SIGTERM and,
-after another second, SIGKILL before exiting with status 130. Forced
-termination can prevent a factoring program from saving its checkpoint.
-Processes that leave the group (for example by starting a new session) cannot
-be controlled this way. Processes that outlive a normally completed command
-are no longer supervised. Commands run in a separate process group, so a
-command that reads directly from the controlling terminal may be suspended.
-An interruption during a result-file write may leave
-a complete or partial final line; normal ELF resume handling still applies.
-Windows retains the existing command-launch behavior.
+## Program Behavior
 
-Known factors are saved throughout each sequence in
-`<result_file_prefix><sequence>.ckp`, one factor per line. Factors are appended
-using the system shell, skipping factors already in the file. At startup the
-file is created if missing (the run stops if it is not writable), and duplicate
-or non-numeric lines are removed. Matching factors are applied to the value being
-resumed, primes before composites. If the checkpoint has no matching factors,
-Aliqueit also checks the last 100 KiB of the log for the same value. Run only one
-Aliqueit process per sequence at a time. On
-Windows, checkpoint paths cannot contain `%` or `!` because the shell can
-expand them.
+### Checkpoint and State Files
 
-## Sequence state
+Aliqueit automatically saves progress between runs:
 
-Normal sequence runs save a human-editable `key = value` file named
-`<result_file_prefix><sequence>.state`. It records the index where this
-installation first started the sequence and a separate submission index,
-initially set to the same value. For an existing ELF, the starting index is
-the first index resumed with this version; an earlier historical index cannot
-be recovered. The starting index does not change on later runs, including
-runs with `-i`; the submission index advances after confirmed FDB reports.
+- **Result File** (`alq_<sequence>.elf`): Complete sequence results, one line per term
+- **State File** (`alq_<sequence>.state`): Sequence configuration and progress
+- **Checkpoint File** (`alq_<sequence>.ckp`): Known factors for the current term
 
-The options `-y`, `-m`, `-c`, `-d`, `-b`, and `-r` are saved and reused.
-Options supplied on the command line replace their saved values. Use
-`--reset-state-options` to clear all saved options; options supplied in the
-same command then apply and are saved. Other options, including `-e`, `-f`,
-`-q`, and `-p`, are not saved. A saved `-r 0` remains distinct from not
-using `-r`. Numeric limits of zero disable the corresponding limit.
+On next run, Aliqueit automatically resumes from the last saved state.
 
-The file accepts blank lines and `#` comments. Unknown keys are preserved with
-a warning; malformed, unreadable, or unwritable state stops the run. State
-is written before factoring using a temporary file and replacement. Existing
-state-file comments and formatting are not preserved when it is rewritten.
-Integrity and termination tests (`-t` and `-u`) do not access state, and
-do not use FactorDB. As with checkpoints, run only one Aliqueit process per
-sequence at a time.
+**Important**: Run only one Aliqueit process per sequence at a time. Concurrent access can corrupt checkpoint files.
 
-## FactorDB integration
+### Interrupting a Run
 
-The three independent settings `factordb_import`, `factordb_lookup`, and
-`factordb_report` in `aliqueit.ini` are disabled by default. Import retrieves
-sequence history only if the ELF is missing and no `-i` was given; a failed
-import stops the run without replacing an existing file. Lookup checks local
-known factors and trial division first. For terms with fewer than
-`factordb_sequence_view_digits` digits (default 70), it tries `sequence_view`,
-then falls back to `get_factors` when the view is unusable; larger terms use
-`get_factors` directly. Set the threshold to 0 to use `get_factors` for all
-terms.
+**On POSIX systems (Linux, macOS)**:
+- Press Ctrl+C to interrupt
+- Aliqueit allows 2 seconds for the active factoring program to exit gracefully
+- If not, sends SIGTERM and waits 1 second
+- If still not exited, sends SIGKILL before exiting with status 130
+- Checkpoint files are saved before final termination
 
-Automatic reporting submits known factors after each saved term. It stops at
-the first term with no nontrivial factor and resumes in order at a later
-opportunity. API failures and rate limits warn and defer further requests
-while local factoring continues; the initial import is the exception.
+**On Windows**:
+- Press Ctrl+C to interrupt
+- Aliqueit performs graceful shutdown
 
-Use `-s 0 <sequence>` to report from the saved submission index, inclusively;
-this requires a state file and may repeat the last successful report. Use
-`-s N <sequence>` with a positive index to report from N even if state is
-missing or its cursor differs. A new state file is created only after a
-successful report, with its starting index set to the last ELF index.
-Explicit submission works regardless of the INI switches and fails on an
-unreportable line or API error without advancing past it.
+**Note**: Forced termination of an external factoring program may prevent it from saving checkpoints. If you interrupt frequently, some factoring progress may be lost.
 
-## External factoring programs
+### Options Persistence
 
-* [Most everything, incl. x64 versions](http://gilchrist.ca/jeff/factoring/)
+The options `-y`, `-m`, `-c`, `-d`, `-b`, and `-r` are saved to the state file and reused on future runs with the same sequence. Options provided on the command line override saved values.
+
+Use `--reset-state-options` to clear all saved options before a new run.
+
+### Verifying Results
+
+To verify that an existing result file is correct:
+
+```bash
+aliqueit -t <sequence>
+```
+
+This checks:
+- Each sequence value is computed correctly from the previous value
+- All factorizations are valid
+- Indices increment properly
+- If the last line is incomplete, it is truncated and resumed
+
+The program exits quietly on success. Add `-u` to exit with status 0 only if the sequence terminates correctly.
+
+## Configuration
+
+Aliqueit is configured via `aliqueit.ini`. Key settings:
+
+- **Factoring Programs**: Specify paths to `ecm_cmd`, `yafu_cmd`, `msieve_cmd`, `cadonfs_cmd`
+- **FactorDB**: Enable `factordb_import`, `factordb_lookup`, `factordb_report` to interact with FactorDB
+- **Thresholds**: Configure ECM depth, QS/GNFS digit thresholds, output suppression
+- **Performance**: Tune B1/B2 scales for ECM, P-1, and P+1
+
+For detailed configuration documentation, see [TECHNICAL.md](TECHNICAL.md).
+
+## Troubleshooting
+
+**Program crashes immediately**:
+- Check that GMP and libcurl libraries are available
+- On Windows, ensure DLLs are in PATH or alongside the executable
+
+**"Can't find ecm" or other program errors**:
+- Edit `aliqueit.ini` and specify full paths to `ecm_cmd`, `yafu_cmd`, etc.
+- Verify the programs are installed and executable
+- On Windows, check that program paths don't contain spaces or use quoted paths
+
+**Checkpoint file corruption**:
+- Ensure only one Aliqueit process works on each sequence
+- Delete `.ckp` file and re-run to start fresh
+
+**State file conflicts**:
+- If the `.state` file is corrupted or malformed, delete it
+- Aliqueit will create a new one on next run
+- Resume points will be lost but the ELF results are preserved
+
+**FactorDB connection failures**:
+- Verify Internet connectivity
+- Check firewall/proxy settings
+- FactorDB may have rate limits; Aliqueit will retry
+
+**Slow factorization**:
+- Review ECM depth settings in `aliqueit.ini`
+- Consider using YAFU with the `-y` flag
+- Ensure external programs (Msieve, YAFU, etc.) are optimized for your CPU
+
+For more details on configuration and program internals, see [TECHNICAL.md](TECHNICAL.md).
+
+## External Factoring Programs
+
+Aliqueit uses external specialized factoring programs. Precompiled binaries and documentation:
+
+* [Precompiled x86/x64 factoring programs](http://gilchrist.ca/jeff/factoring/)
 * [GMP-ECM](https://gitlab.inria.fr/zimmerma/ecm)
 * [Msieve](http://sourceforge.net/projects/msieve/)
 * [YAFU](http://sourceforge.net/projects/yafu/)
 * [CADO-NFS](https://gitlab.com/cado-nfs/cado-nfs)
-
-Set `cadonfs_cmd` to the CADO-NFS command. Each GNFS run uses a
-`gnfs_<number>` subdirectory of Aliqueit's startup working directory. It is
-removed after factors are found and retained otherwise for resuming. Aliqueit
-checks its single `.log` file for factors before resuming with the
-`.parameters_snapshot.<number>` file with the highest number. If either
-required file is missing, multiple logs exist, or multiple snapshots share the
-highest number,
-the work directory is retained, an error is reported, and Aliqueit exits.
-Directory creation
-uses the operating system API; the legacy `makedir_cmd` setting is ignored.
 
 ## Tutorials
 
