@@ -21,7 +21,8 @@ jobs:
         run: |
           (New-Object Net.WebClient).DownloadFile('https://github.com/ShiftMediaProject/gmp/releases/download/6.2.1-4/libgmp_6.2.1-4_msvc17.zip', "${env:GITHUB_WORKSPACE}\3rdParty\libgmp.zip")
           Add-Type -A 'System.IO.Compression.FileSystem'; [IO.Compression.ZipFile]::ExtractToDirectory("${env:GITHUB_WORKSPACE}\3rdParty\libgmp.zip", "${env:GITHUB_WORKSPACE}\3rdParty")
-
+      - name: Download and Install libcurl
+        run: vcpkg install curl
 
       - name: create solution file
         uses: threeal/cmake-action@v2.1.0
