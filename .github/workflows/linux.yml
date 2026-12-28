@@ -28,7 +28,7 @@ jobs:
 
     - name: Install Prerequisites
       run: |
-        sudo apt install -y libgmp-dev
+        sudo apt install -y libgmp-dev libcurl4-openssl-dev
         ln -sf /usr/lib/x86_64-linux-gnu/libgmp* ${{github.workspace}}/3rdParty/lib/
         ln -sf /usr/include/gmpxx.h ${{github.workspace}}/3rdParty/include/
         ln -sf /usr/include/x86_64-linux-gnu/gmp.h ${{github.workspace}}/3rdParty/include/
