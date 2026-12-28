@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
 
     - name: Install Prerequisites
       run: |
@@ -50,7 +50,7 @@ jobs:
       run: ctest --test-dir ${{github.workspace}}/build -C ${{env.BUILD_TYPE}} -L interrupt --output-on-failure
 
     - name: upload artifact
-      uses: actions/upload-artifact@v2.2.0
+      uses: actions/upload-artifact@v7
       with:
         name: aliqueit-release
         path: ${{ github.workspace }}/build/aliqueit

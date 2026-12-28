@@ -16,7 +16,7 @@ jobs:
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
       - name: Download and Install libGMP
         run: |
           (New-Object Net.WebClient).DownloadFile('https://github.com/ShiftMediaProject/gmp/releases/download/6.2.1-4/libgmp_6.2.1-4_msvc17.zip', "${env:GITHUB_WORKSPACE}\3rdParty\libgmp.zip")
@@ -27,19 +27,19 @@ jobs:
           cd build
           cmake .. -G "Visual Studio 17 2022"
       - name: setup-msbuild
-        uses: microsoft/setup-msbuild@v1
+        uses: microsoft/setup-msbuild@v3
       - name: run msbuild release
         run: msbuild "${env:GITHUB_WORKSPACE}\build\aliqueit.sln" /p:Configuration=Release
       - name: run msbuild debug
         run: msbuild "${env:GITHUB_WORKSPACE}\build\aliqueit.sln" /p:Configuration=Debug
       - name: upload artifact
-        uses: actions/upload-artifact@v2.2.0
+        uses: actions/upload-artifact@v7
         with:
           name: aliqueit-release
           path: ${{ github.workspace }}/build/Release/aliqueit.exe
           if-no-files-found: error
       - name: upload artifact
-        uses: actions/upload-artifact@v2.2.0
+        uses: actions/upload-artifact@v7
         with:
           name: aliqueit-debug
           path: ${{ github.workspace }}/build/Debug/aliqueit.exe
