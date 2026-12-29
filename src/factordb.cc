@@ -22,6 +22,12 @@
 #include <nlohmann/json.hpp>
 
 #ifdef _WIN32
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
 #if !defined(NOMINMAX)
 #define NOMINMAX
 #endif
