@@ -22,14 +22,10 @@ jobs:
           (New-Object Net.WebClient).DownloadFile('https://github.com/ShiftMediaProject/gmp/releases/download/6.2.1-4/libgmp_6.2.1-4_msvc17.zip', "${env:GITHUB_WORKSPACE}\3rdParty\libgmp.zip")
           Add-Type -A 'System.IO.Compression.FileSystem'; [IO.Compression.ZipFile]::ExtractToDirectory("${env:GITHUB_WORKSPACE}\3rdParty\libgmp.zip", "${env:GITHUB_WORKSPACE}\3rdParty")
       - name: Download and Install libcurl
-        run: vcpkg install curl
+        run: vcpkg install curl:x64-windows
 
       - name: create solution file
-        uses: threeal/cmake-action@v2.1.0
-        with:
-          build-dir: build
-          generator: Visual Studio 17 2022
-          run-build: false
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=${env:VCPKG_INSTALLATION_ROOT}/scripts/buildsystems/vcpkg.cmake"
       - name: setup-msbuild
         uses: microsoft/setup-msbuild@v3
       - name: run msbuild release
