@@ -288,10 +288,10 @@ void test_ecm_autoinc() {
     std::vector<mpz_class> factors;
     const int no_factor_count = run_ecm_autoinc("8051", factors);
     const std::string expected_all_curves =
-            "-one -c 1 1\n"
-            "-one -c 1 2\n"
-            "-one -c 1 3\n"
-            "-one -c 1 5\n";
+            "-one -c 1 1000\n"
+            "-one -c 1 1032\n"
+            "-one -c 1 1064\n"
+            "-one -c 1 1097\n";
     const std::string all_curve_calls = read_file("mock_ecm_calls.txt");
     const std::string all_curve_output = read_file("unit_ecm_output.log");
     check(no_factor_count == 0 && factors.empty(),
@@ -303,13 +303,13 @@ void test_ecm_autoinc() {
 
     std::remove("mock_ecm_calls.txt");
     cfg.ecm_depth = "1 5";
-    cfg.ecm_cmd = mock_ecm_command("3");
+    cfg.ecm_cmd = mock_ecm_command("1064");
     factors.clear();
     const int factor_count = run_ecm_autoinc("8051", factors);
     const std::string expected_until_factor =
-            "-one -c 1 1\n"
-            "-one -c 1 2\n"
-            "-one -c 1 3\n";
+            "-one -c 1 1000\n"
+            "-one -c 1 1032\n"
+            "-one -c 1 1064\n";
     check(factor_count == 1 && factors.size() == 1 && factors[0] == 83,
             "auto-increasing ECM returns the factor found during a run");
     check(read_file("mock_ecm_calls.txt") == expected_until_factor,
