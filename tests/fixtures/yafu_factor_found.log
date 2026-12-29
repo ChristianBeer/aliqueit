@@ -1,0 +1,48 @@
+12/12/26 17:05:09, starting SIQS on c48: 136554001484206664091940942975942909449347548867
+12/12/26 17:05:09, random seed: 14318728811224255404
+12/12/26 17:05:10, ==== sieve params ====
+12/12/26 17:05:10, n = 48 digits, 159 bits
+12/12/26 17:05:10, factor base: 1152 primes (max prime = 20521)
+12/12/26 17:05:10, single large prime cutoff: 1231260 (60 * pmax)
+12/12/26 17:05:10, using AVX2 enabled 32k sieve core
+12/12/26 17:05:10, sieve interval: 2 blocks of size 32768
+12/12/26 17:05:10, polynomial A has ~ 5 factors
+12/12/26 17:05:10, using multiplier of 3
+12/12/26 17:05:10, using Q2(x) polynomials for kN mod 8 = 1
+12/12/26 17:05:10, using SPV correction of 19 bits, starting at offset 30
+12/12/26 17:05:10, trial factoring cutoff at 49 bits
+12/12/26 17:05:10, ==== sieving started (1 thread) ====
+12/12/26 17:05:10, trial division touched 70216 sieve locations out of 90439680
+12/12/26 17:05:10, total reports = 70216, total surviving reports = 16613
+12/12/26 17:05:10, total blocks sieved = 2760, avg surviving reports per block = 6.02
+12/12/26 17:05:10, 1228 relations found: 596 full + 632 from 5474 partial, using 690 polys (46 A polys)
+12/12/26 17:05:10, on average, sieving found 8.80 rels/poly and 63173.23 rels/sec
+12/12/26 17:05:10, trial division touched 70216 sieve locations out of 90439680
+12/12/26 17:05:10, ==== post processing stage (msieve-1.38) ====
+12/12/26 17:05:10, QS elapsed time = 0.0961 seconds.
+12/12/26 17:05:10, begin singleton removal with 6070 relations
+12/12/26 17:05:10, reduce to 1774 relations in 2 passes
+12/12/26 17:05:10, recovered 1774 relations
+12/12/26 17:05:10, recovered 640 polynomials
+12/12/26 17:05:10, attempting to build 1228 cycles
+12/12/26 17:05:10, found 1228 cycles from 1774 relations in 1 passes
+12/12/26 17:05:10, distribution of cycle lengths:
+12/12/26 17:05:10,    length 1 : 596
+12/12/26 17:05:10,    length 2 : 632
+12/12/26 17:05:10, largest cycle: 2 relations
+12/12/26 17:05:10, matrix is 1152 x 1228 (0.1 MB) with weight 24722 (20.13/col)
+12/12/26 17:05:10, sparse part has weight 24722 (20.13/col)
+12/12/26 17:05:10, filtering completed in 3 passes
+12/12/26 17:05:10, matrix is 1072 x 1136 (0.1 MB) with weight 22607 (19.90/col)
+12/12/26 17:05:10, sparse part has weight 22607 (19.90/col)
+12/12/26 17:05:10, commencing Lanczos iteration
+12/12/26 17:05:10, memory use: 0.2 MB
+12/12/26 17:05:10, lanczos halted after 18 iterations (dim = 1071)
+12/12/26 17:05:10, recovered 64 nontrivial dependencies
+12/12/26 17:05:10, prp37 = 2397608008541716788346011429165608899
+12/12/26 17:05:10, prp11 = 56954264833
+12/12/26 17:05:10, Lanczos elapsed time = 0.0191 seconds.
+12/12/26 17:05:10, Sqrt elapsed time = 0.0014 seconds.
+12/12/26 17:05:10, SIQS elapsed time = 0.1167 seconds.
+12/12/26 17:05:10, 
+12/12/26 17:05:10, 

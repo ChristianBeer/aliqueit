@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include "cfg.h"
 #include "misc.h"
+#include "sequence_state.h"
 using namespace std;
 
 cfg_t::cfg_t() {
@@ -22,6 +23,10 @@ cfg_t::cfg_t() {
 
     //When -t is used exit with 0 if sequence in elf is correct and terminates, exit nonzero otherwise
     verify_terminations = false;
+    factordb_import = false;
+    factordb_lookup = false;
+    factordb_report = false;
+    factordb_sequence_view_digits = 70;
 
     //Trial factor with primes < this value.
     trial_cutoff = 10000;
@@ -45,13 +50,8 @@ cfg_t::cfg_t() {
     //Name (and path, if needed) of your msieve executable.
     msieve_cmd = "msieve";
 
-    //Name (and path, if needed) of your ggnfs executable.
-    ggnfs_cmd = "c:\\strawberry\\perl\\bin\\perl.exe \"c:\\program files (x86)\\ggnfs\\bin\\factMsieve.pl\"";
-
-    //Take out the trash if factorisation was successful.
-    ggnfs_clean_cmd = "del cols*.* deps*.* factor.easy lpindex*.* rels*.* "
-            " numFF.txt numrels.txt tmp.job spmat sp-index test.fb matsave matsave.bak "
-            " test.dat*";
+    //Name (and path, if needed) of your CADO-nfs executable.
+    cadonfs_cmd = "cado-nfs.py";
 
     //Don't show msieve/yafu output on screen for composites smaller than this limit (avoids screen spam).
     hide_output_limit = 70;
@@ -69,11 +69,6 @@ cfg_t::cfg_t() {
     null_device = "nul"; //windows
     //null_device = "/dev/null";	//linux
 
-    //Shell command to create a directory
-    makedir_cmd = "mkdir";
-
-
-
     //Save result output to this file + "<sequence_number>.elf"
     result_file_prefix = "alq_";
 
@@ -85,6 +80,8 @@ cfg_t::cfg_t() {
     //Temp file for ecm output. Moved to <log_file> after each run.
     ecm_tempfile = "aliqueit_ecm_temp.log";
 
+    //Temp file for CADO-NFS output.
+    cado_tempfile = "aliqueit_cado_temp.log";
 
     //ECM depth: comma-separated number pairs "<digits> <curves>". Used to select the number of curves to run.
     //For a composite of x digits the highest pair whose <digits> element <= x is chosen.
@@ -194,6 +191,8 @@ void cfg_t::read_config_file() {
             prefer_yafu = get_bool(val);
         } else if (arg == "ecm_tempfile") {
             ecm_tempfile = val;
+        } else if (arg == "cado_tempfile") {
+            cado_tempfile = val;
         } else if (arg == "ecm_cmd") {
             ecm_cmd = val;
         } else if (arg == "ecmpy_cmd") {
@@ -202,10 +201,8 @@ void cfg_t::read_config_file() {
             yafu_cmd = val;
         } else if (arg == "msieve_cmd") {
             msieve_cmd = val;
-        } else if (arg == "ggnfs_cmd") {
-            ggnfs_cmd = val;
-        } else if (arg == "ggnfs_clean_cmd") {
-            ggnfs_clean_cmd = val;
+        } else if (arg == "cadonfs_cmd") {
+            cadonfs_cmd = val;
         } else if (arg == "result_file_prefix") {
             result_file_prefix = val;
         } else if (arg == "log_file") {
@@ -226,6 +223,21 @@ void cfg_t::read_config_file() {
             stop_on_failure = get_bool(val);
         } else if (arg == "verify_terminations") {
             verify_terminations = get_bool(val);
+        } else if (arg == "factordb_import") {
+            factordb_import = get_bool(val);
+        } else if (arg == "factordb_lookup") {
+            factordb_lookup = get_bool(val);
+        } else if (arg == "factordb_report") {
+            factordb_report = get_bool(val);
+        } else if (arg == "factordb_sequence_view_digits") {
+            int digits;
+            if (!parse_state_integer(val, digits)) {
+                cout << "ERROR: invalid factordb_sequence_view_digits: " << val << endl;
+                exit(1);
+            }
+            factordb_sequence_view_digits = static_cast<unsigned int>(digits);
+        } else if (arg == "factordb_token") {
+            factordb_token = val;
         } else if (arg == "big_ecm_cutoff") {
             big_ecm_cutoff = get_uint(val);
         } else if (arg == "neat_factor_limit_ecm") {

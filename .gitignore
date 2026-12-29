@@ -79,6 +79,7 @@ artifacts/
 *.tmp
 *.tmp_proj
 *.log
+!tests/fixtures/*.log
 *.vspscc
 *.vssscc
 .builds
@@ -104,6 +105,10 @@ ipch/
 *.[Cc]ache
 # but keep track of directories ending in .cache
 !*.[Cc]ache/
+
+# 3rdParty libraries
+3rdParty/include/*.h
+3rdParty/lib/*.so.*
 
 # Others
 ClientBin/

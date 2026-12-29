@@ -1,0 +1,81 @@
+GMP-ECM 7.0.7 [configured with GMP 6.3.0, --enable-asm-redc] [ECM]
+Input number is 104655862122354307567759132623128116680463492488985427989 (57 digits)
+Using B1=1, B2=12, polynomial x^1, sigma=1:3908287862
+Step 1 took 0ms
+Step 2 took 0ms
+Run 2 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:1862259262
+Step 1 took 0ms
+Step 2 took 1ms
+Run 3 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2510269870
+Step 1 took 0ms
+Step 2 took 0ms
+Run 4 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:871363607
+Step 1 took 0ms
+Step 2 took 0ms
+Run 5 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3939155603
+Step 1 took 0ms
+Step 2 took 0ms
+Run 6 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:425794333
+Step 1 took 0ms
+Step 2 took 0ms
+Run 7 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3158825512
+Step 1 took 0ms
+Step 2 took 1ms
+Run 8 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2425737162
+Step 1 took 0ms
+Step 2 took 0ms
+Run 9 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3303773689
+Step 1 took 0ms
+Step 2 took 0ms
+Run 10 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3843729188
+Step 1 took 0ms
+Step 2 took 0ms
+Run 11 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:288261386
+Step 1 took 0ms
+Step 2 took 0ms
+Run 12 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2081718106
+Step 1 took 0ms
+Step 2 took 0ms
+Run 13 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2109285286
+Step 1 took 0ms
+Step 2 took 0ms
+Run 14 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:1641201177
+Step 1 took 0ms
+Step 2 took 0ms
+Run 15 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2638077628
+Step 1 took 0ms
+Step 2 took 1ms
+Run 16 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:854645063
+Step 1 took 0ms
+Step 2 took 0ms
+Run 17 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:2062894270
+Step 1 took 0ms
+Step 2 took 0ms
+Run 18 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3849110344
+Step 1 took 0ms
+Step 2 took 0ms
+Run 19 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3756662352
+Step 1 took 0ms
+Step 2 took 0ms
+Run 20 out of 20:
+Using B1=1, B2=12, polynomial x^1, sigma=1:3018605108
+Step 1 took 0ms
+Step 2 took 1ms
